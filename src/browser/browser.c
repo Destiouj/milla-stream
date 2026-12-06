@@ -4,6 +4,7 @@
 #include "favicon.h"
 #include "scriptmem.h"
 #include "url.h"
+#include "../layout/layout.h"
 #include "../net/web_storage.h"
 
 #include <stdio.h>
