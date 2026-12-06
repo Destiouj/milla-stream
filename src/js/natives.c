@@ -1209,15 +1209,9 @@ static JSValue m_query_selector_all(JSContext *ctx, JSValueConst this_val, int a
     if (!l)
         return JS_EXCEPTION;
     AuNode **found = NULL;
-    uint32_t nf = 0, cap = 0;
-    for (AuNode *c = root->first_child; c; c = au_node_next(c, root))
-        if (c->type == AU_NODE_ELEMENT && au_css_selector_matches_scoped(l, (AuElement *)c, root)) {
-            if (nf == cap) {
-                cap = cap ? cap * 2 : 16;
-                found = au_realloc(found, cap * sizeof *found);
-            }
-            found[nf++] = au_node_ref(c);
-        }
+    uint32_t nf = au_css_query_selector_all(l, root, &found);
+    for (uint32_t i = 0; i < nf; i++)
+        au_node_ref(found[i]);
     JSValue arr = JS_NewArray(ctx);
     for (uint32_t i = 0; i < nf; i++) {
         JS_SetPropertyUint32(ctx, arr, i, js_wrap(js, found[i]));
@@ -1496,6 +1490,8 @@ static JSValue m_create_chardata(JSContext *ctx, JSValueConst this_val, int argc
 
 static AuElement *find_by_id(AuNode *root, AuAtom id)
 {
+    if (root->type == AU_NODE_DOCUMENT)
+        return au_document_get_element_by_id((AuDocument *)root, id, NULL);
     for (AuNode *c = root->first_child; c; c = au_node_next(c, root))
         if (c->type == AU_NODE_ELEMENT && ((AuElement *)c)->id == id)
             return (AuElement *)c;

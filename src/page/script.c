@@ -361,6 +361,7 @@ static void h_element_scroll_to(void *ctx, AuElement *el, double x, double y, bo
     AuLayout *L = au_docview_layout(s->dv);
     if (!au_layout_element_scroll_to(L, el, (float)x, (float)y, by))
         return;
+    au_dv_kick_lazy_images(s->dv);
     /* A scroll by script fires scroll too, at the next run (CSSOM View):
      * Discord's message list records its place from it, and put it back
      * at the place it last heard when it re-rendered. Only a real move

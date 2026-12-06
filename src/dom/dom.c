@@ -40,6 +40,7 @@ AuDocument *au_document_new(void)
 {
     AuDocument *d = au_calloc(sizeof *d);
     node_init(&d->node, AU_NODE_DOCUMENT, d);
+    d->id_ver = 1;
     return d;
 }
 
@@ -147,6 +148,7 @@ static void node_free(AuNode *n)
             ((AuDocument *)n)->manual[i].slot->node.flags &= (uint8_t)~AU_NODEF_MANUAL;
         }
         au_free(((AuDocument *)n)->manual);
+        au_free(((AuDocument *)n)->id_map);
         break;
     default:
         break;
@@ -248,6 +250,8 @@ static void unlink_node(AuNode *c)
         p->last_child = c->prev;
     c->parent = c->prev = c->next = NULL;
     bump(p);
+    if (p->doc && (c->type == AU_NODE_ELEMENT || c->first_child))
+        p->doc->id_ver++;
     if (p->doc && p->doc->ntop)
         top_layer_left(p->doc, c);
     const AuDomHooks *h = HOOKS(p);
@@ -279,6 +283,8 @@ void au_node_insert_before(AuNode *parent, AuNode *child, AuNode *before)
         parent->last_child = child;
     }
     bump(parent);
+    if (parent->doc && (child->type == AU_NODE_ELEMENT || child->first_child))
+        parent->doc->id_ver++;
     const AuDomHooks *h = HOOKS(parent);
     if (h && h->inserted)
         h->inserted(parent->doc->hooks_ctx, parent, child);
@@ -394,6 +400,8 @@ static void attr_changed(AuElement *el, AuAtom name, const char *v, size_t len)
         AuAtom old = el->id;
         el->id = au_atom(v, len);
         if (old != el->id) {
+            if (el->node.doc && el->node.parent)
+                el->node.doc->id_ver++;
             style_name_changed(el, old);
             style_name_changed(el, el->id);
         }
@@ -578,6 +586,92 @@ AuElement *au_document_head(const AuDocument *doc)
 AuElement *au_document_body(const AuDocument *doc)
 {
     return html_child(doc, AU_ATOM_body);
+}
+
+struct AuIdSlot {
+    AuAtom id;
+    AuElement *el;
+    bool dup;
+};
+
+static void id_map_grow(AuDocument *doc, uint32_t new_cap)
+{
+    struct AuIdSlot *nt = au_calloc(new_cap * sizeof *nt);
+    uint32_t mask = new_cap - 1;
+    for (uint32_t i = 0; i < doc->id_cap; i++) {
+        if (!doc->id_map[i].id)
+            continue;
+        uint32_t h = (doc->id_map[i].id * 2654435761u) & mask;
+        while (nt[h].id)
+            h = (h + 1) & mask;
+        nt[h] = doc->id_map[i];
+    }
+    au_free(doc->id_map);
+    doc->id_map = nt;
+    doc->id_cap = new_cap;
+}
+
+static void id_map_rebuild(AuDocument *doc)
+{
+    if (!doc->id_cap) {
+        doc->id_cap = 128;
+        doc->id_map = au_calloc(doc->id_cap * sizeof *doc->id_map);
+    } else {
+        memset(doc->id_map, 0, doc->id_cap * sizeof *doc->id_map);
+    }
+    uint32_t used = 0;
+    const AuNode *root = &doc->node;
+    for (AuNode *c = root->first_child; c; c = au_node_next(c, root)) {
+        if (c->type != AU_NODE_ELEMENT)
+            continue;
+        AuElement *el = (AuElement *)c;
+        AuAtom id = el->id;
+        if (!id)
+            continue;
+        uint32_t mask = doc->id_cap - 1;
+        uint32_t h = (id * 2654435761u) & mask;
+        while (doc->id_map[h].id && doc->id_map[h].id != id)
+            h = (h + 1) & mask;
+        if (doc->id_map[h].id == id) {
+            doc->id_map[h].dup = true;
+            continue;
+        }
+        if ((used + 1) * 2 > doc->id_cap) {
+            id_map_grow(doc, doc->id_cap * 2);
+            mask = doc->id_cap - 1;
+            h = (id * 2654435761u) & mask;
+            while (doc->id_map[h].id)
+                h = (h + 1) & mask;
+        }
+        doc->id_map[h].id = id;
+        doc->id_map[h].el = el;
+        doc->id_map[h].dup = false;
+        used++;
+    }
+    doc->id_built_ver = doc->id_ver;
+}
+
+AuElement *au_document_get_element_by_id(AuDocument *doc, AuAtom id, bool *has_dup)
+{
+    if (has_dup)
+        *has_dup = false;
+    if (!doc || !id)
+        return NULL;
+    if (doc->id_built_ver != doc->id_ver)
+        id_map_rebuild(doc);
+    if (!doc->id_cap)
+        return NULL;
+    uint32_t mask = doc->id_cap - 1;
+    uint32_t h = (id * 2654435761u) & mask;
+    while (doc->id_map[h].id) {
+        if (doc->id_map[h].id == id) {
+            if (has_dup)
+                *has_dup = doc->id_map[h].dup;
+            return doc->id_map[h].el;
+        }
+        h = (h + 1) & mask;
+    }
+    return NULL;
 }
 
 /* ---- Additions for the HTML parser ---- */

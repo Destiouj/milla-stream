@@ -158,13 +158,21 @@ void au_canvas_group_end(AuCanvas *c, float opacity)
             const AuPixel *src = g.surface->pixels + (size_t)(y - gy) * g.surface->stride + (r.x0 - gx);
             AuPixel *d = dst->pixels + (size_t)y * dst->stride + r.x0;
             int n = r.x1 - r.x0;
-            for (int i = 0; i < n; i++) {
-                uint32_t s = src[i];
-                if (!s)
-                    continue;
-                if (a < 256)
+            if (a >= 256) {
+                for (int i = 0; i < n; i++) {
+                    uint32_t s = src[i];
+                    if (!s)
+                        continue;
+                    d[i] = (s >> 24) == 255 ? s : au_px_over(s, d[i]);
+                }
+            } else {
+                for (int i = 0; i < n; i++) {
+                    uint32_t s = src[i];
+                    if (!s)
+                        continue;
                     s = au_px_scale(s, a);
-                d[i] = au_px_over(s, d[i]);
+                    d[i] = au_px_over(s, d[i]);
+                }
             }
         }
     }

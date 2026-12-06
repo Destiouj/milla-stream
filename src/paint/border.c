@@ -208,21 +208,57 @@ static void box_pass(uint8_t *p, int n, int stride, int r, uint8_t *tmp)
 void au_blur_mask(uint8_t *m, int w, int h, float sigma);
 void au_blur_mask(uint8_t *m, int w, int h, float sigma)
 {
-    if (!(sigma > 0.25f))
+    if (!(sigma > 0.25f) || w <= 0 || h <= 0)
         return;
+#if defined(AU_UA_KIND) && AU_UA_KIND == 0
+    const int npasses = 2;
+    float d = sqrtf(6.0f * sigma * sigma + 1.0f);
+#else
+    const int npasses = 3;
     /* Three boxes of width d approximate a Gaussian of variance
      * 3 * (d^2 - 1) / 12 = sigma^2. */
     float d = sqrtf(4.0f * sigma * sigma + 1.0f);
+#endif
     int r = au_f2px(floorf((d - 1.0f) / 2.0f + 0.5f));
     if (r < 1)
         r = 1;
-    uint8_t *tmp = au_alloc((size_t)(w > h ? w : h));
-    for (int pass = 0; pass < 3; pass++) {
+    int R = r + 1;
+    uint32_t div = (uint32_t)(2 * r + 1);
+    uint32_t inv = (65536u + div / 2) / div;
+    uint8_t *tmp = au_alloc((size_t)w);
+    uint32_t *sums = au_alloc((size_t)w * sizeof *sums);
+    uint8_t *ring = au_alloc((size_t)R * (size_t)w);
+    for (int pass = 0; pass < npasses; pass++) {
         for (int y = 0; y < h; y++)
             box_pass(m + (size_t)y * w, w, 1, r, tmp);
-        for (int x = 0; x < w; x++)
-            box_pass(m + x, h, w, r, tmp);
+        /* Row-wise vertical sliding sum: sequential L1-friendly memory access,
+         * bit-for-bit identical to column-strided box_pass. */
+        memset(sums, 0, (size_t)w * sizeof *sums);
+        for (int k = 0; k < r && k < h; k++) {
+            const uint8_t *kr = m + (size_t)k * w;
+            for (int x = 0; x < w; x++)
+                sums[x] += kr[x];
+        }
+        for (int y = 0; y < h; y++) {
+            uint8_t *row = m + (size_t)y * w;
+            uint8_t *slot = ring + (size_t)(y % R) * w;
+            const uint8_t *arow = (y + r < h) ? (m + (size_t)(y + r) * w) : NULL;
+            bool has_sub = (y >= R);
+            for (int x = 0; x < w; x++) {
+                uint32_t s = sums[x];
+                if (arow)
+                    s += arow[x];
+                if (has_sub)
+                    s -= slot[x];
+                sums[x] = s;
+                slot[x] = row[x];
+                uint32_t v = (s * inv + 32768u) >> 16;
+                row[x] = (uint8_t)(v > 255 ? 255 : v);
+            }
+        }
     }
+    au_free(ring);
+    au_free(sums);
     au_free(tmp);
 }
 
@@ -327,9 +363,33 @@ void au_draw_box_shadow(AuCanvas *c, AuRect box, const AuRadii *radii, float dx,
         return;
     if (!(blur >= 0))
         blur = 0;
+#if defined(AU_UA_KIND) && AU_UA_KIND == 0
+    if (blur > 16.0f)
+        blur = 16.0f;
+#endif
     /* The work area grows with the blur: a page must not size it. */
     if (blur > AU_SHADOW_MAX_BLUR)
         blur = AU_SHADOW_MAX_BLUR;
+    /* Concentric unblurred spread ring (e.g. box-shadow: 0 0 0 1px ...):
+     * draw directly as a border ring without allocating shadow masks. */
+    if (!(blur > 0.5f) && dx == 0.0f && dy == 0.0f && spread > 0.0f) {
+        if (!inset) {
+            AuRadii br0 = {{0}, {0}};
+            if (radii) {
+                br0 = *radii;
+                au_radii_fit(&br0, box);
+            }
+            AuRadii shr0 = spread_radii(radii ? &br0 : NULL, spread);
+            AuBorder bd = {{spread, spread, spread, spread}, {color, color, color, color}};
+            au_draw_border(c, (AuRect){box.x - spread, box.y - spread, box.w + 2 * spread, box.h + 2 * spread}, &bd,
+                           radii ? &shr0 : NULL);
+            return;
+        } else if (spread * 2.0f <= box.w && spread * 2.0f <= box.h) {
+            AuBorder bd = {{spread, spread, spread, spread}, {color, color, color, color}};
+            au_draw_border(c, box, &bd, radii);
+            return;
+        }
+    }
     int ox, oy;
     AuIRect clip;
     float tx, ty;

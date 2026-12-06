@@ -44,6 +44,7 @@ static void invalidate_all(AuDocView *dv)
 }
 
 static bool layout_image(void *ctx, const char *url, int *w, int *h, const AuSurface **pixels);
+static bool layout_image_known(void *ctx, const char *url);
 static unsigned layout_image_missing(void *ctx, const char *url);
 static bool layout_resolve(void *ctx, const char *base, const char *url, char *out, size_t cap);
 static Request *add_request(AuDocView *dv, const char *url, AuResourceKind kind);
@@ -93,7 +94,7 @@ static void new_layout(AuDocView *dv, AuFontSet *fonts)
     }
     AuLayoutEnv env = {fonts, dv, layout_image, layout_resolve, layout_image_use, layout_embed_kind,
                        layout_paint_frame, layout_canvas, layout_image_missing, layout_text_hidden,
-                       layout_anim_sample};
+                       layout_anim_sample, layout_image_known};
     dv->layout = au_layout_new(&env);
     if (dv->check)
         au_layout_set_check(dv->layout, true);
@@ -1597,7 +1598,12 @@ static bool layout_image(void *ctx, const char *url, int *w, int *h, const AuSur
         if (r) {
             r->image = e;
             r->img_url = dup(url);
-            dv->finished_reported = false;
+            if (dv->finished_reported) {
+                r->background = true;
+                dv->nbg++;
+            } else {
+                dv->finished_reported = false;
+            }
         } else {
             au_image_entry_done(au_docimages_cache(dv->imgs), e, false);
             au_docimages_take_layout_changed(dv->imgs);
@@ -1613,6 +1619,12 @@ static bool layout_image(void *ctx, const char *url, int *w, int *h, const AuSur
         *pixels = au_image_entry_surface(e);
     }
     return true;
+}
+
+static bool layout_image_known(void *ctx, const char *url)
+{
+    AuDocView *dv = ctx;
+    return dv->imgs && au_docimages_known(dv->imgs, url);
 }
 
 static unsigned layout_image_missing(void *ctx, const char *url)
@@ -2184,6 +2196,7 @@ static bool update_style(AuDocView *dv)
         }
         dv->viewport_restyle = false;
         dv->restyle_needed = false;
+        dv->id_changed = false;
     } else if (dv->style_all || dv->tree_dirty) {
         dv->viewport_restyle = false;
         au_css_style_document(dv->resolver, dv->doc);
@@ -2199,6 +2212,7 @@ static bool update_style(AuDocView *dv)
         }
         dv->style_all = dv->tree_dirty = false;
         dv->restyle_needed = false;
+        dv->id_changed = false;
         changed = true;
         if (dv->webfonts)
             au_webfonts_scan(dv->webfonts, dv->doc, fetch_font, dv);
@@ -2207,8 +2221,10 @@ static bool update_style(AuDocView *dv)
         dv->stats.styled_elements += au_css_resolver_styled_count(dv->resolver) - styled0;
         if (dv->check && dv->struct_changed)
             check_restyle(dv);
-        au_layout_styles_changed(dv->layout);
+        if (dv->struct_changed || dv->id_changed || au_css_resolver_changed(dv->resolver))
+            au_layout_styles_changed(dv->layout);
         dv->restyle_needed = false;
+        dv->id_changed = false;
         /* New text may need a web font not fetched yet (it returns at
          * once when every font is fetched or fetching). */
         if (dv->struct_changed && dv->webfonts)
@@ -2311,6 +2327,13 @@ DV_ENTRY(bool, update, (AuDocView * dv), (dv))
         dv->slim_scrolls = NULL;
         dv->nslim_scrolls = 0;
     }
+    int lazy = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
+                                          (float)dv->vh);
+    if (lazy > 0) {
+        au_docimages_tree_changed(dv->imgs);
+        if (lazy == 2 && au_layout_update(dv->layout, (float)dv->vw, (float)dv->vh))
+            laid_out = true;
+    }
     if (laid_out) {
         changed = true;
         if (images)
@@ -2372,9 +2395,9 @@ DV_ENTRY_VOID(paint, (AuDocView * dv, AuCanvas *c, AuRect view, int scroll_x, in
 {
     if (!dv->parent && !au_docview_frozen(dv))
         au_frames_idle(dv);
-    au_docview_update(dv);
     dv->scroll_x = scroll_x;
     dv->scroll_y = scroll_y;
+    au_docview_update(dv);
     if (!au_layout_settled(dv->layout)) {
         /* Parked script restyled a frame and no update can run until it
          * ends (a top document is settled before it parks, script.c
@@ -2436,12 +2459,30 @@ int au_docview_scroll_damage(AuDocView *dv, int ox, int oy, int nx, int ny, AuIR
 
 /* ---- Input ---- */
 
+void au_dv_kick_lazy_images(AuDocView *dv)
+{
+    if (!dv || !dv->doc || !dv->layout)
+        return;
+    int r = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
+                                       (float)dv->vh);
+    if (r > 0) {
+        au_docimages_tree_changed(dv->imgs);
+        invalidate_all(dv);
+    }
+}
+
 void au_docview_set_scroll(AuDocView *dv, int scroll_x, int scroll_y)
 {
-    if (dv->script && (scroll_x != dv->scroll_x || scroll_y != dv->scroll_y))
+    bool moved = scroll_x != dv->scroll_x || scroll_y != dv->scroll_y;
+    if (dv->script && moved)
         au_docscript_scrolled(dv->script);
     dv->scroll_x = scroll_x;
     dv->scroll_y = scroll_y;
+    if (moved) {
+        au_dv_kick_lazy_images(dv);
+        if (dv->nframes)
+            au_frames_layout(dv);
+    }
 }
 
 DV_ENTRY(bool, hit_test, (AuDocView * dv, int x, int y, AuHitResult *r), (dv, x, y, r))
@@ -2466,7 +2507,8 @@ static void set_state(AuDocView *dv, AuElement **slot, AuElement *el, uint32_t b
     *slot = el;
     if (el)
         au_node_ref(&el->node);
-    dv->restyle_needed = true;
+    if (!dv->restyle_needed && (!dv->resolver || au_css_resolver_has_dirty(dv->resolver, dv->doc)))
+        dv->restyle_needed = true;
 }
 
 static bool node_contains(const AuNode *a, const AuNode *b)
@@ -2868,8 +2910,10 @@ DV_ENTRY(bool, scroll_at, (AuDocView * dv, int x, int y, int dx, int dy), (dv, x
     AuElement *scrolled = NULL;
     bool ok = au_layout_scroll_at(dv->layout, (float)(x - dv->scroll_x), (float)(y - dv->scroll_y),
                                   (float)dv->scroll_x, (float)dv->scroll_y, (float)dx, (float)dy, &scrolled);
-    if (ok)
+    if (ok) {
+        au_dv_kick_lazy_images(dv);
         invalidate_all(dv);
+    }
     /* The box's scroll event, as the page's: script that keeps state
      * from scrollTop (Discord's message list loads older messages when
      * it reads 0) learns of the user's scroll. */
@@ -2894,6 +2938,7 @@ DV_ENTRY(bool, scroll_container, (AuDocView * dv, uintptr_t id, bool horiz, int 
     AuElement *scrolled = NULL;
     bool ok = au_layout_scroll_to_id(dv->layout, id, horiz, (float)val, &scrolled);
     if (ok) {
+        au_dv_kick_lazy_images(dv);
         invalidate_all(dv);
         if (scrolled && dv->script)
             au_docscript_element_scrolled(dv->script, scrolled);
@@ -2914,6 +2959,11 @@ DV_ENTRY(AuElement *, find_fragment, (AuDocView * dv, const char *frag), (dv, fr
         return NULL;
     size_t n = strlen(frag);
     AuAtom id = au_atom_lookup(frag, n);
+    if (id) {
+        AuElement *by_id = au_document_get_element_by_id(dv->doc, id, NULL);
+        if (by_id)
+            return by_id;
+    }
     AuElement *named = NULL;
     for (AuNode *c = au_node_next(&dv->doc->node, &dv->doc->node); c; c = au_node_next(c, &dv->doc->node)) {
         if (c->type != AU_NODE_ELEMENT)
@@ -3156,9 +3206,10 @@ void au_dv_dom_changed(AuDocView *dv, AuNode *n, AuAtom attr_name, int kind)
         bool style_only = attr_name == AU_ATOM_class || attr_name == AU_ATOM_id || attr_name == AU_ATOM_style ||
                           !strncmp(an, "aria-", 5) || !strncmp(an, "data-", 5) || !strcmp(an, "role") ||
                           !strcmp(an, "title") || !strcmp(an, "tabindex") || !strcmp(an, "autocomplete") || hidden_value;
+        if (attr_name == AU_ATOM_id)
+            dv->id_changed = true;
         au_css_invalidate(dv->resolver, el,
                           attr_name == AU_ATOM_style ? AU_CSS_CHANGE_INLINE_STYLE : AU_CSS_CHANGE_ATTR, attr_name);
-        dv->restyle_needed = true;
         /* src, colspan, value...: the element's box may change, and it is
          * built in its parent's context (a select's options, a picture's
          * sources, the list item numbers an ol's start sets). */
@@ -3173,6 +3224,8 @@ void au_dv_dom_changed(AuDocView *dv, AuNode *n, AuAtom attr_name, int kind)
          * (au_element_remove_attr clears AU_STATE_MODAL): :modal changes. */
         if (el->tag == AU_ATOM_dialog && !strcmp(an, "open"))
             au_css_invalidate(dv->resolver, el, AU_CSS_CHANGE_STATE, 0);
+        if (!dv->restyle_needed && au_css_resolver_has_dirty(dv->resolver, dv->doc))
+            dv->restyle_needed = true;
     } else if (kind == 5) { /* a control's value or selection: repaint only */
         if (el)
             au_dv_invalidate_element(dv, el);

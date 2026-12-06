@@ -115,6 +115,9 @@ struct AuDocument {
      * below). */
     struct AuManualSlot *manual;
     uint32_t nmanual, manual_cap;
+    /* Lazy O(1) element-by-id lookup table, rebuilt when id_built_ver != id_ver. */
+    struct AuIdSlot *id_map;
+    uint32_t id_cap, id_ver, id_built_ver;
 };
 #define AU_DOC_STYLE_NAMES 96
 
@@ -180,6 +183,9 @@ void au_text_set(AuText *t, const char *data, size_t len);
 AuElement *au_document_element(const AuDocument *doc);
 AuElement *au_document_head(const AuDocument *doc);
 AuElement *au_document_body(const AuDocument *doc);
+/* First element in tree order with the given non-zero id atom, or NULL.
+ * Sets *has_dup (when non-NULL) if more than one element shares id. */
+AuElement *au_document_get_element_by_id(AuDocument *doc, AuAtom id, bool *has_dup);
 
 /* ---- Additions for the HTML parser ---- */
 

@@ -1311,10 +1311,184 @@ bool au_css_selector_matches(const AuCssSelectorList *l, AuElement *el)
     return au_css_selector_matches_scoped(l, el, &el->node);
 }
 
+typedef struct {
+    AuAtom req_id;
+    AuAtom req_class;
+    AuAtom req_tag_html;
+    AuAtom req_tag_other;
+    AuNode *walk_root;
+    AuElement *exact;
+} QueryPlan;
+
+static QueryPlan make_query_plan(const AuCssSelectorList *l, AuNode *root, bool quirks)
+{
+    QueryPlan p = {0, 0, 0, 0, root, NULL};
+    if (!l || !l->l || !l->l->n || !root) {
+        p.walk_root = NULL;
+        return p;
+    }
+    if (l->l->n != 1)
+        return p;
+    const AuSelector *s = &l->l->sel[0];
+    if (s->pseudo || (s->flags & SELF_NEVER) || s->rel_comb) {
+        p.walk_root = NULL;
+        return p;
+    }
+    uint32_t k = 0;
+    while (k < s->ncomp && s->comp[k].type != SC_COMBINATOR) {
+        const AuSelComp *c = &s->comp[k];
+        if (c->type == SC_ID && !quirks) {
+            if (p.req_id && p.req_id != c->u.name) {
+                p.walk_root = NULL;
+                return p;
+            }
+            p.req_id = c->u.name;
+        } else if (c->type == SC_CLASS && !quirks && !p.req_class) {
+            p.req_class = c->u.name;
+        } else if (c->type == SC_TAG && !(c->flags & (SCF_NS_NONE | SCF_NS_SET)) && !p.req_tag_html) {
+            p.req_tag_html = css_comp_name(c);
+            p.req_tag_other = css_comp_name_cs(c);
+        }
+        k++;
+    }
+    if (root->type == AU_NODE_DOCUMENT && !quirks) {
+        AuDocument *doc = (AuDocument *)root;
+        if (p.req_id) {
+            bool dup = false;
+            AuElement *hit = au_document_get_element_by_id(doc, p.req_id, &dup);
+            if (!hit) {
+                p.walk_root = NULL;
+                return p;
+            }
+            if (!dup) {
+                p.exact = hit;
+                return p;
+            }
+        } else if (k < s->ncomp) {
+            bool desc_only = true;
+            uint32_t last_comb = k;
+            for (uint32_t i = k; i < s->ncomp; i++) {
+                if (s->comp[i].type == SC_COMBINATOR) {
+                    last_comb = i;
+                    if (s->comp[i].op != COMB_DESCENDANT && s->comp[i].op != COMB_CHILD)
+                        desc_only = false;
+                }
+            }
+            AuAtom anc_id = 0;
+            for (uint32_t i = last_comb + 1; i < s->ncomp; i++) {
+                if (s->comp[i].type == SC_ID) {
+                    if (anc_id && anc_id != s->comp[i].u.name) {
+                        p.walk_root = NULL;
+                        return p;
+                    }
+                    anc_id = s->comp[i].u.name;
+                }
+            }
+            if (anc_id) {
+                bool dup = false;
+                AuElement *anc = au_document_get_element_by_id(doc, anc_id, &dup);
+                if (!anc) {
+                    p.walk_root = NULL;
+                    return p;
+                }
+                if (!dup && desc_only)
+                    p.walk_root = &anc->node;
+            }
+        }
+    }
+    return p;
+}
+
+static inline bool query_prefilter_ok(const QueryPlan *p, const AuElement *el)
+{
+    if (p->req_id && el->id != p->req_id)
+        return false;
+    if (p->req_tag_html && el->tag != (el->ns == AU_NS_HTML ? p->req_tag_html : p->req_tag_other))
+        return false;
+    if (p->req_class && !au_element_has_class(el, p->req_class))
+        return false;
+    return true;
+}
+
+static inline bool query_match_el(const AuSelList *sl, const AuElement *el, const CssMatchCtx *mc)
+{
+    for (uint32_t i = 0; i < sl->n; i++)
+        if (!sl->sel[i].pseudo && css_selector_match(&sl->sel[i], el, mc))
+            return true;
+    return false;
+}
+
 AuElement *au_css_query_selector(const AuCssSelectorList *l, AuNode *root)
 {
-    for (AuNode *n = root->first_child ? root->first_child : NULL; n; n = au_node_next(n, root))
-        if (n->type == AU_NODE_ELEMENT && au_css_selector_matches_scoped(l, (AuElement *)n, root))
-            return (AuElement *)n;
-    return NULL;
+    if (!l || !root)
+        return NULL;
+    bool quirks = root->doc && root->doc->quirks == AU_QUIRKS_FULL;
+    QueryPlan p = make_query_plan(l, root, quirks);
+    if (!p.walk_root)
+        return NULL;
+    CssHasIndex has_idx = {0};
+    CssMatchCtx mc = {0};
+    mc.quirks = quirks;
+    mc.scope = root->type == AU_NODE_ELEMENT ? (const AuElement *)root : NULL;
+    mc.has_index = &has_idx;
+    mc.has_root = root;
+    AuElement *res = NULL;
+    if (p.exact) {
+        if (query_prefilter_ok(&p, p.exact) && query_match_el(l->l, p.exact, &mc))
+            res = p.exact;
+    } else {
+        for (AuNode *n = p.walk_root->first_child; n; n = au_node_next(n, p.walk_root)) {
+            if (n->type != AU_NODE_ELEMENT)
+                continue;
+            AuElement *el = (AuElement *)n;
+            if (query_prefilter_ok(&p, el) && query_match_el(l->l, el, &mc)) {
+                res = el;
+                break;
+            }
+        }
+    }
+    css_has_index_free(&has_idx);
+    return res;
+}
+
+uint32_t au_css_query_selector_all(const AuCssSelectorList *l, AuNode *root, AuNode ***out)
+{
+    *out = NULL;
+    if (!l || !root)
+        return 0;
+    bool quirks = root->doc && root->doc->quirks == AU_QUIRKS_FULL;
+    QueryPlan p = make_query_plan(l, root, quirks);
+    if (!p.walk_root)
+        return 0;
+    CssHasIndex has_idx = {0};
+    CssMatchCtx mc = {0};
+    mc.quirks = quirks;
+    mc.scope = root->type == AU_NODE_ELEMENT ? (const AuElement *)root : NULL;
+    mc.has_index = &has_idx;
+    mc.has_root = root;
+    AuNode **found = NULL;
+    uint32_t nf = 0, cap = 0;
+    if (p.exact) {
+        if (query_prefilter_ok(&p, p.exact) && query_match_el(l->l, p.exact, &mc)) {
+            found = au_alloc(sizeof *found);
+            found[0] = &p.exact->node;
+            nf = 1;
+        }
+    } else {
+        for (AuNode *n = p.walk_root->first_child; n; n = au_node_next(n, p.walk_root)) {
+            if (n->type != AU_NODE_ELEMENT)
+                continue;
+            AuElement *el = (AuElement *)n;
+            if (query_prefilter_ok(&p, el) && query_match_el(l->l, el, &mc)) {
+                if (nf == cap) {
+                    cap = cap ? cap * 2 : 16;
+                    found = au_realloc(found, cap * sizeof *found);
+                }
+                found[nf++] = n;
+            }
+        }
+    }
+    css_has_index_free(&has_idx);
+    *out = found;
+    return nf;
 }

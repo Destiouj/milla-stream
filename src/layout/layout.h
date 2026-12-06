@@ -112,6 +112,10 @@ typedef struct AuLayoutEnv {
      * (au_css_animation_sample with the document's resolver). Optional;
      * without it nothing animates. */
     bool (*anim_sample)(void *ctx, const AuStyle *s, uint32_t now_ms, AuCssAnimSample *out);
+    /* Whether an image URL is already in the owner's image cache (started,
+     * loaded or failed), so loading="lazy" images only defer unfetched
+     * URLs. Optional; without it loading="lazy" is eager. */
+    bool (*image_known)(void *ctx, const char *url);
 } AuLayoutEnv;
 enum { AU_LAYOUT_IMG_MISSING_W = 1, AU_LAYOUT_IMG_MISSING_H = 2, AU_LAYOUT_IMG_MISSING_RATIO = 4 };
 
@@ -343,8 +347,12 @@ bool au_layout_element_visual_rect(AuLayout *L, const AuElement *el, float view_
  * el has no such box. */
 bool au_layout_element_scroll(AuLayout *L, const AuElement *el, float out[6]);
 /* The absolute URL an <img> box asked the image loader for, or NULL (no
- * image box, or no source). */
+ * image box, no source, or loading="lazy" not yet started). */
 const char *au_layout_image_request(AuLayout *L, const AuElement *el);
+/* Starts deferred loading="lazy" images whose boxes sit in or near the
+ * viewport (view_x, view_y, view_w, view_h). Returns 0 when none started,
+ * 1 when started without relayout, or 2 when relayout is needed. */
+int au_layout_kick_lazy_images(AuLayout *L, float view_x, float view_y, float view_w, float view_h);
 
 /* CSS animations that repeat forever (au_css_animation_sample): moves
  * them to now_ms on the document's clock and calls fn with each document

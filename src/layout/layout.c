@@ -2560,7 +2560,56 @@ const char *au_layout_image_request(AuLayout *L, const AuElement *el)
     if (!b || b->kind != LK_BLOCK || b->replaced != LR_IMAGE)
         return NULL;
     const LReplaced *r = ((const LBlock *)b)->rep;
-    return r && !r->marker ? r->src : NULL;
+    return r && !r->marker && !r->lazy_defer ? r->src : NULL;
+}
+
+int au_layout_kick_lazy_images(AuLayout *L, float view_x, float view_y, float view_w, float view_h)
+{
+    if (!L || !L->root || !L->has_lazy_images || !au_layout_settled(L))
+        return 0;
+    float mx = l_max(300.0f, view_w * 0.5f);
+    float my = l_max(600.0f, view_h);
+    float x0 = view_x - mx, x1 = view_x + view_w + mx;
+    float y0 = view_y - my, y1 = view_y + view_h + my;
+    bool still_lazy = false;
+    int res = 0;
+    LBox *b = L->root;
+    while (b) {
+        if (b->kind == LK_BLOCK && b->replaced == LR_IMAGE && ((LBlock *)b)->rep && ((LBlock *)b)->rep->lazy_defer) {
+            LReplaced *rep = ((LBlock *)b)->rep;
+            AuRect vr;
+            bool ok = (b->node && au_is_element(b->node) && au_as_element(b->node)->box == b)
+                          ? au_layout_element_visual_rect(L, au_as_element(b->node), view_x, view_y, &vr)
+                          : box_rect(b, &vr);
+            if (ok && vr.x + vr.w >= x0 && vr.x <= x1 && vr.y + vr.h >= y0 && vr.y <= y1) {
+                rep->lazy_defer = false;
+                int r = l_image_refresh(L, rep);
+                if (res < 1)
+                    res = 1;
+                const AuStyleBox *sb = b->style->box;
+                if (r == 2 && !(sb->width.kind == AU_LEN_PX && sb->height.kind == AU_LEN_PX)) {
+                    l_mark_dirty(b);
+                    L->need_layout = true;
+                    L->other_relayout = true;
+                    res = 2;
+                }
+                if (r)
+                    L->need_paint = true;
+            } else {
+                still_lazy = true;
+            }
+        }
+        if (b->first && b->kind != LK_TEXT)
+            b = b->first;
+        else {
+            while (b && !b->next)
+                b = b->parent;
+            if (b)
+                b = b->next;
+        }
+    }
+    L->has_lazy_images = still_lazy;
+    return res;
 }
 
 bool au_layout_element_scroll(AuLayout *L, const AuElement *el, float out[6])

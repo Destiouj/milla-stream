@@ -242,6 +242,7 @@ struct AuCssResolver {
     bool has_has;
     bool styled_once;
     bool full_restyle;
+    bool last_changed; /* the last style_pass changed at least one element's style */
     bool sheets_full; /* the sheets changed: the next restyle is a full one (unless sheets_changed_in) */
     /* What depends on the viewport. media_deps holds every media query
      * the index evaluated, with its result (the lists belong to the
@@ -3864,6 +3865,7 @@ static void adopt_groups(AuStyle *s, const AuStyle *old)
 static void style_pass(AuCssResolver *r, AuDocument *doc, bool only_dirty)
 {
     au_css_init();
+    r->last_changed = !only_dirty || (doc && doc->has_shadow);
     AuElement *de = au_document_element(doc);
     if (!de)
         return;
@@ -3950,6 +3952,7 @@ static void style_pass(AuCssResolver *r, AuDocument *doc, bool only_dirty)
                             el->state |= AU_STATE_SUBTREE_DIRTY;
                         }
                 store_style(el, s);
+                r->last_changed = true;
                 if (reaches)
                     forced = true;
             }
@@ -3994,6 +3997,19 @@ void au_css_style_document(AuCssResolver *r, AuDocument *doc)
 }
 
 uint32_t au_css_resolver_styled_count(const AuCssResolver *r) { return r->styled_count; }
+
+bool au_css_resolver_has_dirty(const AuCssResolver *r, const AuDocument *doc)
+{
+    if (!r || !doc)
+        return false;
+    if (!r->styled_once || r->full_restyle || r->index_dirty || r->sheets_full || r->viewport_pending ||
+        r->npending > 0 || doc->has_shadow)
+        return true;
+    const AuElement *de = au_document_element(doc);
+    return !de || (de->state & (AU_STATE_STYLE_DIRTY | AU_STATE_SUBTREE_DIRTY | AU_STATE_STYLE_SELF_DIRTY)) != 0;
+}
+
+bool au_css_resolver_changed(const AuCssResolver *r) { return !r || r->last_changed; }
 
 void au_css_resolver_set_yield(AuCssResolver *r, void (*fn)(void *ctx), void *ctx)
 {

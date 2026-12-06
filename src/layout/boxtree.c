@@ -676,6 +676,20 @@ int l_image_refresh(AuLayout *L, LReplaced *rep)
 {
     if (!rep->src)
         return 0;
+    if (rep->lazy_defer) {
+        if (L->env.image_known && L->env.image_known(L->env.ctx, rep->src)) {
+            rep->lazy_defer = false;
+        } else {
+            L->has_lazy_images = true;
+            rep->loaded = false;
+            rep->iw = rep->ih = rep->ratio = 0;
+            rep->ratio_only = false;
+            rep->pixels = NULL;
+            rep->url = NULL;
+            rep->label = rep->alt;
+            return 0;
+        }
+    }
     int w = 0, h = 0;
     const AuSurface *px = NULL;
     bool loaded = L->env.image && L->env.image(L->env.ctx, rep->src, &w, &h, &px);
@@ -1547,7 +1561,17 @@ static void setup_replaced(Builder *B, LBlock *k)
     au_buf_init(&t);
     switch (k->b.replaced) {
     case LR_IMAGE: {
+        const char *alt = attr_s(n, "alt");
+        if (!alt && au_is_html_element(n, AU_ATOM_input))
+            alt = "Submit"; /* image button without alt text */
+        if (alt)
+            rep->alt = ar_strndup(&B->L->tree, alt, strlen(alt));
         if (au_is_html_element(n, AU_ATOM_img)) {
+            if (B->L->env.image_known) {
+                const char *ld = attr_s(n, "loading");
+                if (ld && au_ieq(ld, strlen(ld), "lazy", 4))
+                    rep->lazy_defer = true;
+            }
             /* srcset, sizes and <picture> choose the URL. */
             size_t ulen = 0;
             bool viewport = false;
@@ -1571,11 +1595,6 @@ static void setup_replaced(Builder *B, LBlock *k)
                                    : au_is_html_element(n, AU_ATOM_video) ? "poster"
                                                                           : "src"));
         }
-        const char *alt = attr_s(n, "alt");
-        if (!alt && au_is_html_element(n, AU_ATOM_input))
-            alt = "Submit"; /* image button without alt text */
-        if (alt)
-            rep->alt = ar_strndup(&B->L->tree, alt, strlen(alt));
         if (!rep->loaded)
             rep->label = rep->alt;
         break;
@@ -2268,6 +2287,7 @@ void l_build_tree(AuLayout *L)
     L->images_shape = false;
     L->fixed_backgrounds = false;
     L->src_viewport = false;
+    L->has_lazy_images = false;
     AuElement *rootel = L->doc ? au_document_element(L->doc) : NULL;
     if (!rootel || !rootel->style)
         return;
@@ -2436,5 +2456,6 @@ void l_free_tree(AuLayout *L)
     L->nhidden = 0;
     L->nctr_names = 0;
     L->tree_full_bytes = 0;
+    L->has_lazy_images = false;
     memset(&L->stats, 0, sizeof L->stats);
 }

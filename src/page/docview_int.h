@@ -190,6 +190,7 @@ struct AuDocView {
     uint32_t style_yield_at; /* when a style pass last started or yielded (style_yield) */
     bool in_key;         /* au_docview_key is running: it repaints at its end (au_dv_turn_end) */
     bool settle;         /* script changed it: au_docview_settle updates and repaints what changed */
+    bool id_changed;     /* an element's id attribute changed since the last style update */
     AuDocViewStats stats; /* style passes and styled elements; au_docview_stats adds the layout's counts */
     uint32_t dead_builds, dead_layouts; /* counts of layouts replaced by new_layout */
     uint32_t dead_subtree_builds, dead_subtree_boxes;
@@ -385,6 +386,8 @@ bool au_dv_sheets_block_scripts(const AuDocView *dv);
 /* Invalidates what the layout's updates changed since the last call
  * (au_layout_take_damage). */
 void au_dv_invalidate_damage(AuDocView *dv);
+/* Starts deferred loading="lazy" images near the current viewport/scroll. */
+void au_dv_kick_lazy_images(AuDocView *dv);
 
 /* Script called HTMLMediaElement.play() on el with url. */
 void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url);

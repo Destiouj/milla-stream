@@ -201,6 +201,7 @@ typedef struct LReplaced {
     float density;    /* image: device pixels per CSS pixel of the srcset candidate; 0 means 1 */
     bool marker;      /* image: a list-style-image marker, with L_MARKER_IMAGE_GAP after it */
     bool ratio_only;  /* image: no natural size; iw x ih only gives the ratio (env.image_missing: no width or height, a ratio) */
+    bool lazy_defer;  /* image: loading="lazy" and not yet near the viewport */
 } LReplaced;
 
 typedef struct LBlock {
@@ -446,6 +447,7 @@ struct AuLayout {
      * on it: the tree is then built again when the viewport changes. */
     float src_vw, src_vh;
     bool src_viewport;
+    bool has_lazy_images; /* an LR_IMAGE box has rep->lazy_defer */
     /* The colour scheme <source media> and sizes are matched against
      * (au_layout_set_dark). */
     bool dark;

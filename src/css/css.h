@@ -908,6 +908,12 @@ void au_css_invalidate_state(AuCssResolver *r, AuElement *el, uint32_t bits);
  * and clears the bit and invalidates only the elements whose bit changed:
  * those below the nearest common ancestor. r may be NULL. */
 void au_css_move_state(AuCssResolver *r, AuElement *from, AuElement *to, uint32_t bit);
+/* True when any element or resolver state is marked dirty for the next
+ * au_css_restyle call. */
+bool au_css_resolver_has_dirty(const AuCssResolver *r, const AuDocument *doc);
+/* True when the most recent style pass altered at least one element's
+ * computed AuStyle pointer. */
+bool au_css_resolver_changed(const AuCssResolver *r);
 
 /* ---- Selectors (querySelector, matches) ---- */
 typedef struct AuCssSelectorList AuCssSelectorList;
@@ -923,6 +929,10 @@ bool au_css_selector_matches(const AuCssSelectorList *l, AuElement *el);
 bool au_css_selector_matches_scoped(const AuCssSelectorList *l, AuElement *el, const AuNode *scope);
 /* The first matching element in root's subtree (preorder), or NULL. */
 AuElement *au_css_query_selector(const AuCssSelectorList *l, AuNode *root);
+/* Every matching element in root's subtree (preorder). Returns the count
+ * and sets *out to an au_alloc'd array (NULL when 0), with each node
+ * NOT extra-referenced (the caller refs if needed). */
+uint32_t au_css_query_selector_all(const AuCssSelectorList *l, AuNode *root, AuNode ***out);
 
 /* ---- Library ---- */
 /* Interns the CSS names. Called by every entry point; safe to call again. */
