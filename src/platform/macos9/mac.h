@@ -41,7 +41,7 @@ enum {
     kDitherCopy = 64
 };
 
-typedef enum { WIN_BROWSER = 1, WIN_BOOKMARKS, WIN_HISTORY, WIN_PREFS, WIN_DOWNLOADS, WIN_COOKIES,
+typedef enum { WIN_BROWSER = 1, WIN_BOOKMARKS, WIN_HISTORY, WIN_PREFS, WIN_DOWNLOADS, WIN_COOKIES, WIN_UPDATER,
                /* The developer windows (devwin.c), in this order. */
                WIN_SOURCE, WIN_CONSOLE, WIN_NETWORK, WIN_PERF, WIN_STATUS, WIN_REPORT } WinKind;
 

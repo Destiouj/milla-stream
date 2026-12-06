@@ -106,6 +106,15 @@ typedef struct Updater {
     unsigned long shown_gen;
     int shown_nbuilds;
     bool shown_busy;
+
+    /* Standalone native download progress window */
+    MacWin prog_mw;
+    ControlHandle prog_root;
+    ControlHandle prog_lbl;
+    ControlHandle prog_bar;
+    ControlHandle prog_cancel;
+    unsigned long prog_shown_gen;
+    short prog_shown_val;
 } Updater;
 
 static Updater g_up;
@@ -650,17 +659,21 @@ static void dl_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t le
     }
     g_up.dl_received += (uint32_t)len;
     uint32_t kb = g_up.dl_received / 1024u;
-    if (kb >= g_up.dl_last_kb + 64u || g_up.dl_last_kb == 0) {
+    if (kb >= g_up.dl_last_kb + 32u || g_up.dl_last_kb == 0) {
         g_up.dl_last_kb = kb;
         const char *ver = (g_up.target_idx >= 0 && g_up.target_idx < g_up.nbuilds)
                               ? g_up.builds[g_up.target_idx].version
                               : "";
         char msg[128];
-        if (g_up.dl_total > 0)
-            snprintf(msg, sizeof msg, "Downloading %s (%lu / %lu KB)...", ver, (unsigned long)kb,
-                     (unsigned long)(g_up.dl_total / 1024u));
-        else
-            snprintf(msg, sizeof msg, "Downloading %s (%lu KB)...", ver, (unsigned long)kb);
+        if (g_up.dl_total > 0) {
+            unsigned long tot_kb = (unsigned long)(g_up.dl_total / 1024u);
+            unsigned long pct = (unsigned long)(((uint64_t)g_up.dl_received * 100ull) / g_up.dl_total);
+            if (pct > 100ul) pct = 100ul;
+            snprintf(msg, sizeof msg, "Downloading Milla %s: %lu / %lu KB (%lu%%)",
+                     ver, (unsigned long)kb, tot_kb, pct);
+        } else {
+            snprintf(msg, sizeof msg, "Downloading Milla %s: %lu KB...", ver, (unsigned long)kb);
+        }
         set_status_text(msg);
     }
 }
@@ -701,6 +714,151 @@ static void dl_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
     g_up.pending_apply = true;
 }
 
+static void set_ctl_static(ControlHandle c, const char *utf8);
+static ControlHandle make_ctl(WindowPtr win, ControlHandle pane, short proc, short x, short y, short w, short h,
+                              const char *title, short val, short min, short max);
+
+static void close_progress_win(void)
+{
+    if (!g_up.prog_mw.win)
+        return;
+    WindowPtr w = g_up.prog_mw.win;
+    memset(&g_up.prog_mw, 0, sizeof g_up.prog_mw);
+    g_up.prog_root = NULL;
+    g_up.prog_lbl = NULL;
+    g_up.prog_bar = NULL;
+    g_up.prog_cancel = NULL;
+    DisposeWindow(w);
+}
+
+static void prog_update(MacWin *mw)
+{
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)mw->win);
+    BeginUpdate(mw->win);
+    Rect r;
+    GetWindowPortBounds(mw->win, &r);
+    EraseRect(&r);
+    DrawControls(mw->win);
+    EndUpdate(mw->win);
+    SetPort(saved);
+}
+
+static void prog_activate(MacWin *mw, bool on)
+{
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)mw->win);
+    if (g_up.prog_root) {
+        if (on)
+            ActivateControl(g_up.prog_root);
+        else
+            DeactivateControl(g_up.prog_root);
+    }
+    SetPort(saved);
+}
+
+static void prog_click(MacWin *mw, EventRecord *ev)
+{
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)mw->win);
+    Point pt = ev->where;
+    GlobalToLocal(&pt);
+    short part = 0;
+    ControlHandle c = FindControlUnderMouse(pt, mw->win, &part);
+    if (c == g_up.prog_cancel && part) {
+        if (HandleControlClick(c, pt, ev->modifiers, NULL)) {
+            cancel_active_transfer();
+            set_status_text("Download cancelled.");
+            close_progress_win();
+        }
+    }
+    SetPort(saved);
+}
+
+static void prog_close(MacWin *mw)
+{
+    (void)mw;
+    cancel_active_transfer();
+    set_status_text("Download cancelled.");
+    close_progress_win();
+}
+
+static void open_progress_win(const char *ver)
+{
+    close_progress_win();
+    Rect sr = qd.screenBits.bounds;
+    short ww = 400, wh = 104;
+    short left = (short)((sr.left + sr.right - ww) / 2);
+    short top = (short)((sr.top + sr.bottom - wh) / 2);
+    if (top < 44)
+        top = 44;
+    Rect wr;
+    SetRect(&wr, left, top, (short)(left + ww), (short)(top + wh));
+    Str255 wtitle;
+    char title_buf[64];
+    snprintf(title_buf, sizeof title_buf, "Updating Milla %s", ver ? ver : "");
+    mac_pstr(title_buf, wtitle);
+
+    WindowPtr w = NewCWindow(NULL, &wr, wtitle, true, noGrowDocProc, (WindowPtr)-1, true, 0);
+    if (!w)
+        return;
+
+    memset(&g_up.prog_mw, 0, sizeof g_up.prog_mw);
+    g_up.prog_mw.kind = WIN_UPDATER;
+    g_up.prog_mw.win = w;
+    g_up.prog_mw.update = prog_update;
+    g_up.prog_mw.activate = prog_activate;
+    g_up.prog_mw.click = prog_click;
+    g_up.prog_mw.close = prog_close;
+    SetWRefCon(w, (long)&g_up.prog_mw);
+
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)w);
+    SetThemeWindowBackground(w, kAuThemeBrushDialogBackgroundActive, true);
+    CreateRootControl(w, &g_up.prog_root);
+
+    g_up.prog_lbl = make_ctl(w, g_up.prog_root, kAuControlStaticTextProc, 16, 14, 368, 18, NULL, 0, 0, 0);
+    set_ctl_static(g_up.prog_lbl, g_up.status);
+    g_up.prog_bar = make_ctl(w, g_up.prog_root, kAuControlProgressBarProc, 16, 40, 368, 14, NULL, 0, 0, 1000);
+    g_up.prog_cancel = make_ctl(w, g_up.prog_root, kAuControlPushButtonProc, 304, 68, 80, 20, "Cancel", 0, 0, 0);
+    g_up.prog_shown_gen = g_up.status_gen;
+    g_up.prog_shown_val = 0;
+
+    DrawControls(w);
+    SetPort(saved);
+}
+
+static void update_progress_win(void)
+{
+    if (!g_up.prog_mw.win)
+        return;
+    short val = 0;
+    if (g_up.dl_total > 0) {
+        uint64_t v = ((uint64_t)g_up.dl_received * 1000ull) / g_up.dl_total;
+        val = (short)(v > 1000ull ? 1000 : v);
+    }
+    if (g_up.prog_shown_gen == g_up.status_gen && g_up.prog_shown_val == val)
+        return;
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)g_up.prog_mw.win);
+    if (g_up.prog_lbl && g_up.prog_shown_gen != g_up.status_gen) {
+        set_ctl_static(g_up.prog_lbl, g_up.status);
+        Draw1Control(g_up.prog_lbl);
+        g_up.prog_shown_gen = g_up.status_gen;
+    }
+    if (g_up.prog_bar && g_up.prog_shown_val != val) {
+        SetControlValue(g_up.prog_bar, val);
+        Draw1Control(g_up.prog_bar);
+        g_up.prog_shown_val = val;
+    }
+    SetPort(saved);
+}
+
 static void start_install_build(int idx)
 {
     if (idx < 0 || idx >= g_up.nbuilds)
@@ -735,6 +893,7 @@ static void start_install_build(int idx)
     char msg[128];
     snprintf(msg, sizeof msg, "Downloading Milla %s (HTTPS)...", g_up.builds[idx].version);
     set_status_text(msg);
+    open_progress_win(g_up.builds[idx].version);
 
     AuHttpRequest rq;
     au_http_request_init(&rq, g_up.builds[idx].url);
@@ -933,11 +1092,15 @@ void mac_updater_idle(void)
         return;
     }
 
+    if (g_up.state == UP_DOWNLOADING)
+        update_progress_win();
+
     if (g_up.pending_fail) {
         char msg[160];
         snprintf(msg, sizeof msg, "%s", g_up.err_msg[0] ? g_up.err_msg : "Update failed.");
         bool was_dl = (g_up.state == UP_DOWNLOADING);
         cancel_active_transfer();
+        close_progress_win();
         set_status_text(msg);
         if (was_dl || !g_up.startup_silent)
             show_err_alert(msg);
@@ -968,6 +1131,7 @@ void mac_updater_idle(void)
 
     if (g_up.pending_apply) {
         g_up.pending_apply = false;
+        close_progress_win();
         apply_staged_binary_and_restart();
         return;
     }
@@ -1136,6 +1300,7 @@ bool prefs_updater_click(ControlHandle c)
     if (c == g_up.btn_check) {
         if (g_up.state == UP_DOWNLOADING) {
             cancel_active_transfer();
+            close_progress_win();
             set_status_text("Download cancelled.");
         } else {
             start_manifest_check(false, false);

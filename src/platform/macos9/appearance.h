@@ -14,6 +14,7 @@ typedef SInt16 ThemeBrushA;
 
 /* Control definition procIDs. */
 enum {
+    kAuControlProgressBarProc = 80,
     kAuControlUserPaneProc = 256,
     kAuControlTabSmallProc = 129,
     kAuControlStaticTextProc = 288,
