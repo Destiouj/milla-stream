@@ -3908,14 +3908,18 @@ static void main_response(AuPage *p, const AuFetchResponse *r)
 
 static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
 {
-    /* Streamable http:// MP4/MOV/M4A/WebM, or http:///https:// HLS (.m3u8):
-     * instead of downloading as a file, cancel the download transfer, show a
-     * standalone <video> page and start the embedded QuickTime player on it. */
+    /* Streamable http:// MP4/MOV/M4A/WebM, http:///https:// audio (MP3/WAV/AIFF/M4A),
+     * or http:///https:// HLS (.m3u8): instead of downloading as a file, cancel the
+     * download transfer, show a standalone player page and start QuickTime on it. */
     bool url_http = r->url && strlen(r->url) >= 7 && au_ieq(r->url, 7, "http://", 7);
     bool url_https = r->url && strlen(r->url) >= 8 && au_ieq(r->url, 8, "https://", 8);
     bool is_hls = au_hls_is_playlist(r->content_type, r->url);
+    bool is_audio_ct = r->content_type && strlen(r->content_type) >= 6 &&
+                       au_ieq(r->content_type, 6, "audio/", 6) &&
+                       au_mp4_is_video_type(r->content_type, r->url);
     if (p->cb.video_play && !p->source_mode &&
-        ((url_http && au_mp4_is_video_type(r->content_type, r->url)) || ((url_http || url_https) && is_hls))) {
+        ((url_http && au_mp4_is_video_type(r->content_type, r->url)) ||
+         ((url_http || url_https) && (is_hls || is_audio_ct)))) {
         if (p->main_fetch) {
             const AuPageFetcher *f = p->main_fetch->fetcher;
             uint32_t fid = p->main_fetch->fid;
@@ -3936,14 +3940,17 @@ static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
             au_buf_puts(&name, r->filename);
         else
             url_file_name(r->url, &name);
-        const char *title = name.len ? au_buf_cstr(&name) : "Video";
+        const char *title = name.len ? au_buf_cstr(&name) : (is_audio_ct ? "Audio" : "Video");
         au_buf_puts(&b, "<!DOCTYPE html><html><head><meta charset=utf-8><title>");
         html_escape_str(&b, title);
         au_buf_puts(&b, "</title><style>"
                         "body{margin:0;background:#111;color:#ddd;font-family:sans-serif;text-align:center}"
-                        ".wrap{max-width:660px;margin:20px auto;padding:0 12px}"
-                        "video{display:block;width:640px;max-width:100%;height:376px;margin:0 auto;background:#000}"
-                        ".meta{margin-top:12px;font-size:12px;color:#999}"
+                        ".wrap{max-width:660px;margin:20px auto;padding:0 12px}");
+        if (is_audio_ct)
+            au_buf_puts(&b, "video{display:block;width:480px;max-width:100%;height:32px;margin:24px auto 0;background:#000}");
+        else
+            au_buf_puts(&b, "video{display:block;width:640px;max-width:100%;height:376px;margin:0 auto;background:#000}");
+        au_buf_puts(&b, ".meta{margin-top:12px;font-size:12px;color:#999}"
                         "</style></head><body><div class='wrap'><video controls src=\"");
         html_escape_str(&b, r->url);
         au_buf_puts(&b, "\"></video><div class='meta'>");

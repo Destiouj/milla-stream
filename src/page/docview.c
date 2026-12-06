@@ -2636,7 +2636,7 @@ static char *video_element_url(AuDocView *dv, AuElement *video)
 static AuElement *find_video_ancestor(AuNode *n)
 {
     for (AuNode *p = n; p; p = p->parent)
-        if (au_is_html_element(p, AU_ATOM_video))
+        if (au_is_html_element(p, AU_ATOM_video) || au_is_html_element(p, AU_ATOM_audio))
             return au_as_element(p);
     return NULL;
 }
@@ -2647,7 +2647,7 @@ static AuElement *find_video_at_point(AuDocView *dv, int x, int y)
         return NULL;
     for (AuNode *cur = au_node_next(&dv->doc->node, &dv->doc->node); cur;
          cur = au_node_next(cur, &dv->doc->node)) {
-        if (!au_is_html_element(cur, AU_ATOM_video))
+        if (!au_is_html_element(cur, AU_ATOM_video) && !au_is_html_element(cur, AU_ATOM_audio))
             continue;
         AuElement *ve = au_as_element(cur);
         AuRect b;
@@ -2673,19 +2673,24 @@ void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url)
         au_free(vurl);
         return;
     }
-    if (!au_mp4_is_video_type(NULL, vurl)) {
+    bool is_audio = au_is_html_element(&el->node, AU_ATOM_audio);
+    size_t vlen = strlen(vurl);
+    bool is_http_like = (vlen >= 7 && au_ieq(vurl, 7, "http://", 7)) ||
+                        (vlen >= 8 && au_ieq(vurl, 8, "https://", 8));
+    if (!au_mp4_is_video_type(NULL, vurl) && !(is_audio && is_http_like)) {
         au_free(vurl);
         return;
     }
     au_docview_update(dv);
     AuRect b = {0, 0, 0, 0};
     bool got = false;
+    int min_h = is_audio ? 16 : 36;
     for (AuNode *n = &el->node; n; n = n->parent) {
         AuElement *pe = au_as_element(n);
         if (!pe)
             continue;
         AuRect r;
-        if (au_layout_element_rect(dv->layout, pe, &r) && r.w >= 64 && r.h >= 36) {
+        if (au_layout_element_rect(dv->layout, pe, &r) && r.w >= 64 && r.h >= min_h) {
             b = r;
             got = true;
             break;
@@ -2695,6 +2700,8 @@ void au_dv_media_play(AuDocView *dv, AuElement *el, const char *url)
     if (got) {
         dr = (AuIRect){au_f2px(b.x), au_f2px(b.y), au_f2px(b.x + b.w), au_f2px(b.y + b.h)};
         dr = au_docview_rect_to_top(dv, dr);
+    } else if (is_audio) {
+        dr = (AuIRect){16, 16, 336, 40};
     } else {
         dr = (AuIRect){16, 16, 496, 302};
     }

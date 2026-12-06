@@ -167,6 +167,7 @@ typedef enum { QT_IDLE = 0, QT_FETCHING, QT_PLAYING, QT_ERROR } QtState;
 
 #define QT_CHUNK_BYTES (512u * 1024u)       /* bounded Range chunk size (bypasses YouTube throttle) */
 #define QT_WEBM_SELF_MAX (32u * 1024u * 1024u) /* max WebM buffered locally as offline self-contained .mov */
+#define QT_DIRECT_MAX (16u * 1024u * 1024u)    /* max direct HTTP/HTTPS audio/media temp file */
 
 struct MacQtPlayer {
     WindowPtr win;
@@ -259,6 +260,17 @@ struct MacQtPlayer {
     bool hls_has_next_file;
     FSSpec hls_next_spec;
 
+    /* Direct HTTP/HTTPS temp-file playback (MP3, WAV, AIFF, M4A, Spotify previews) */
+    bool direct_mode;
+    short direct_fref;
+    uint64_t direct_written;
+    uint64_t direct_total;
+    uint64_t direct_status_kb;
+    char direct_mime[48];
+    bool direct_pending_open;
+    bool direct_pending_fail;
+    char direct_err[128];
+
     char status_msg[128];
 };
 
@@ -282,6 +294,46 @@ static bool is_http_url(const char *u)
 static bool is_http_or_https_url(const char *u)
 {
     return is_http_url(u) || (u && strlen(u) >= 8 && au_ieq(u, 8, "https://", 8));
+}
+
+static bool url_has_ci_suffix(const char *url, const char *sfx)
+{
+    if (!url || !sfx)
+        return false;
+    size_t ulen = 0;
+    while (url[ulen] && url[ulen] != '?' && url[ulen] != '#')
+        ulen++;
+    size_t xlen = strlen(sfx);
+    if (ulen < xlen)
+        return false;
+    return au_ieq(url + ulen - xlen, xlen, sfx, xlen);
+}
+
+static bool url_contains_ci(const char *url, const char *needle)
+{
+    if (!url || !needle || !needle[0])
+        return false;
+    size_t ulen = strlen(url), nlen = strlen(needle);
+    if (nlen > ulen)
+        return false;
+    for (size_t i = 0; i + nlen <= ulen; i++) {
+        if (au_ieq(url + i, nlen, needle, nlen))
+            return true;
+    }
+    return false;
+}
+
+static bool mime_starts_with(const char *m, const char *pfx)
+{
+    size_t pl = strlen(pfx);
+    return m && strlen(m) >= pl && au_ieq(m, pl, pfx, pl);
+}
+
+static bool is_direct_audio_url(const char *url)
+{
+    return url_has_ci_suffix(url, ".mp3") || url_has_ci_suffix(url, ".wav") || url_has_ci_suffix(url, ".aif") ||
+           url_has_ci_suffix(url, ".aiff") || url_contains_ci(url, "/mp3-preview/") ||
+           url_contains_ci(url, "scdn.co/");
 }
 
 static void set_counted(MacQtPlayer *q, bool on)
@@ -503,12 +555,15 @@ static void show_alert_note(const char *title, const char *body)
     NoteAlert(137, NULL);
 }
 
+static void direct_cleanup(MacQtPlayer *q, bool delete_file);
+
 static void set_error(MacQtPlayer *q, const char *msg)
 {
     if (q->xfer) {
         au_http_cancel(q->xfer);
         q->xfer = NULL;
     }
+    direct_cleanup(q, true);
     close_webm_temp(q, true);
     q->pending_range = false;
     q->pending_open = false;
@@ -1344,6 +1399,310 @@ static void hls_handle_seg_done(MacQtPlayer *q)
     }
 }
 
+/* ---- Direct HTTP/HTTPS temp-file audio/media playback (MP3/WAV/AIFF/M4A) ---- */
+
+static void direct_cleanup(MacQtPlayer *q, bool delete_file)
+{
+    if (q->direct_fref) {
+        FSClose(q->direct_fref);
+        q->direct_fref = 0;
+    }
+    if (delete_file && q->has_tmp_file) {
+        FSpDelete(&q->tmp_spec);
+        q->has_tmp_file = false;
+        q->tmp_is_self_mov = false;
+    }
+    q->direct_mode = false;
+    q->direct_written = 0;
+    q->direct_total = 0;
+    q->direct_status_kb = 0;
+    q->direct_mime[0] = 0;
+    q->direct_pending_open = false;
+    q->direct_pending_fail = false;
+    q->direct_err[0] = 0;
+}
+
+static void direct_pick_type(const MacQtPlayer *q, const uint8_t *first, size_t len, const char **out_ext,
+                             OSType *out_type)
+{
+    const char *m = q->direct_mime;
+    const char *u = (q->final_url && q->final_url[0]) ? q->final_url : q->url;
+
+    if (mime_starts_with(m, "audio/wav") || mime_starts_with(m, "audio/x-wav") || mime_starts_with(m, "audio/wave") ||
+        url_has_ci_suffix(u, ".wav") || (first && len >= 4 && memcmp(first, "RIFF", 4) == 0)) {
+        *out_ext = ".wav";
+        *out_type = 'WAVE';
+        return;
+    }
+    if (mime_starts_with(m, "audio/aiff") || mime_starts_with(m, "audio/x-aiff") || url_has_ci_suffix(u, ".aif") ||
+        url_has_ci_suffix(u, ".aiff") || (first && len >= 4 && memcmp(first, "FORM", 4) == 0)) {
+        *out_ext = ".aif";
+        *out_type = 'AIFF';
+        return;
+    }
+    if (mime_starts_with(m, "audio/mp4") || mime_starts_with(m, "audio/x-m4a") || mime_starts_with(m, "audio/aac") ||
+        url_has_ci_suffix(u, ".m4a")) {
+        *out_ext = ".m4a";
+        *out_type = 'MooV';
+        return;
+    }
+    if (mime_starts_with(m, "video/mp4") || mime_starts_with(m, "video/x-m4v") ||
+        mime_starts_with(m, "video/quicktime") || url_has_ci_suffix(u, ".mp4") || url_has_ci_suffix(u, ".mov") ||
+        (first && len >= 8 && memcmp(first + 4, "ftyp", 4) == 0)) {
+        *out_ext = ".mp4";
+        *out_type = 'MooV';
+        return;
+    }
+    /* Default: MP3 (covers audio/mpeg, audio/mp3, Spotify p.scdn.co/mp3-preview/*,
+     * ID3-tagged streams, and raw MPEG Layer 3 sync frames). */
+    *out_ext = ".mp3";
+    *out_type = 'Mp3 ';
+}
+
+static bool direct_open_temp(MacQtPlayer *q, const uint8_t *first, size_t len)
+{
+    short vref = 0;
+    long dir = 0;
+    OSErr err = FindFolder(-32768, 'temp', true, &vref, &dir);
+    if (err != noErr)
+        err = FindFolder(-32768, kDesktopFolderType, true, &vref, &dir);
+    if (err != noErr)
+        return false;
+
+    const char *ext = ".mp3";
+    OSType ftype = 'Mp3 ';
+    direct_pick_type(q, first, len, &ext, &ftype);
+
+    char cname[32];
+    QT.seq++;
+    snprintf(cname, sizeof cname, "MillaAud%lu%s", (unsigned long)QT.seq, ext);
+    Str255 pname;
+    mac_pstr(cname, pname);
+
+    FSSpec spec;
+    err = FSMakeFSSpec(vref, dir, pname, &spec);
+    if (err == noErr)
+        FSpDelete(&spec);
+    else if (err != fnfErr)
+        return false;
+
+    if (FSpCreate(&spec, 'TVOD', ftype, smSystemScript) != noErr)
+        return false;
+    short ref = 0;
+    if (FSpOpenDF(&spec, fsRdWrPerm, &ref) != noErr) {
+        FSpDelete(&spec);
+        return false;
+    }
+    q->tmp_spec = spec;
+    q->has_tmp_file = true;
+    q->tmp_is_self_mov = false;
+    q->direct_fref = ref;
+    return true;
+}
+
+static void direct_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || !q->direct_mode || t != q->xfer)
+        return;
+    if (r->url && r->url[0]) {
+        au_free(q->final_url);
+        q->final_url = au_strndup(r->url, strlen(r->url));
+    }
+    if (r->status < 200 || r->status >= 300) {
+        snprintf(q->direct_err, sizeof q->direct_err, "Audio HTTP error %d", r->status);
+        q->direct_pending_fail = true;
+        q->xfer = NULL;
+        au_http_cancel(t);
+        return;
+    }
+    if (r->mime && r->mime[0]) {
+        snprintf(q->direct_mime, sizeof q->direct_mime, "%s", r->mime);
+        if (mime_starts_with(r->mime, "text/") || mime_starts_with(r->mime, "application/json") ||
+            mime_starts_with(r->mime, "application/xml") || mime_starts_with(r->mime, "application/javascript")) {
+            snprintf(q->direct_err, sizeof q->direct_err, "Unsupported media response (%s)", r->mime);
+            q->direct_pending_fail = true;
+            q->xfer = NULL;
+            au_http_cancel(t);
+            return;
+        }
+    }
+    if (r->content_length > 0) {
+        if ((uint64_t)r->content_length > (uint64_t)QT_DIRECT_MAX) {
+            snprintf(q->direct_err, sizeof q->direct_err, "Media too large for QuickTime buffer (>16 MB)");
+            q->direct_pending_fail = true;
+            q->xfer = NULL;
+            au_http_cancel(t);
+            return;
+        }
+        q->direct_total = (uint64_t)r->content_length;
+    }
+}
+
+static void direct_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || !q->direct_mode || t != q->xfer || q->direct_pending_fail || len == 0)
+        return;
+    if (q->direct_written + (uint64_t)len > (uint64_t)QT_DIRECT_MAX) {
+        snprintf(q->direct_err, sizeof q->direct_err, "Media exceeded 16 MB QuickTime buffer");
+        q->direct_pending_fail = true;
+        q->xfer = NULL;
+        au_http_cancel(t);
+        return;
+    }
+    if (!q->direct_fref) {
+        if (!direct_open_temp(q, (const uint8_t *)data, len)) {
+            snprintf(q->direct_err, sizeof q->direct_err, "Could not create temp audio file");
+            q->direct_pending_fail = true;
+            q->xfer = NULL;
+            au_http_cancel(t);
+            return;
+        }
+    }
+    long cnt = (long)len;
+    OSErr err = FSWrite(q->direct_fref, &cnt, data);
+    if (err != noErr || cnt != (long)len) {
+        snprintf(q->direct_err, sizeof q->direct_err, "Disk write error (%d) buffering audio", (int)err);
+        q->direct_pending_fail = true;
+        q->xfer = NULL;
+        au_http_cancel(t);
+        return;
+    }
+    q->direct_written += (uint64_t)len;
+    uint64_t kb = q->direct_written / 1024u;
+    if (kb >= q->direct_status_kb + 64u) {
+        q->direct_status_kb = kb;
+        char msg[96];
+        if (q->direct_total > 0)
+            snprintf(msg, sizeof msg, "Loading audio (%lu / %lu KB)...", (unsigned long)kb,
+                     (unsigned long)(q->direct_total / 1024u));
+        else
+            snprintf(msg, sizeof msg, "Loading audio (%lu KB)...", (unsigned long)kb);
+        set_status(q, msg);
+    }
+}
+
+static void direct_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
+{
+    MacQtPlayer *q = ctx;
+    if (!q || t != q->xfer)
+        return;
+    q->xfer = NULL;
+    if (!q->direct_mode || q->direct_pending_fail)
+        return;
+    if (err != AU_NET_OK) {
+        snprintf(q->direct_err, sizeof q->direct_err, "Audio network error: %s", au_net_error_name(err));
+        q->direct_pending_fail = true;
+        return;
+    }
+    if (q->direct_written == 0 || !q->direct_fref) {
+        snprintf(q->direct_err, sizeof q->direct_err, "Empty audio stream");
+        q->direct_pending_fail = true;
+        return;
+    }
+    q->direct_pending_open = true;
+}
+
+static void direct_start_fetch(MacQtPlayer *q, const char *url)
+{
+    AuNet *net = g_app ? au_app_net(g_app) : NULL;
+    if (!net) {
+        set_error(q, "Network stack is not available");
+        return;
+    }
+    AuHttpRequest rq;
+    au_http_request_init(&rq, url);
+    rq.dest = AU_DEST_EMPTY;
+    rq.mode = AU_MODE_NO_CORS;
+    rq.no_cache = true;
+    rq.allow_http_fallback = true;
+
+    AuHttpCallbacks cb;
+    memset(&cb, 0, sizeof cb);
+    cb.ctx = q;
+    cb.response = direct_cb_response;
+    cb.data = direct_cb_data;
+    cb.done = direct_cb_done;
+
+    q->xfer = au_http_start(net, &rq, &cb);
+    au_http_request_free(&rq);
+    if (!q->xfer)
+        set_error(q, "Could not start audio download");
+}
+
+static void direct_open_movie(MacQtPlayer *q)
+{
+    if (q->direct_fref) {
+        FSClose(q->direct_fref);
+        q->direct_fref = 0;
+        FlushVol(NULL, q->tmp_spec.vRefNum);
+    }
+    if (!q->has_tmp_file || q->direct_written == 0) {
+        set_error(q, "No audio data received");
+        return;
+    }
+
+    AuQtMovie movie = NULL;
+    short mref = 0;
+    OSErr err = QT.OpenMovieFile(&q->tmp_spec, &mref, fsRdPerm);
+    if (err == noErr) {
+        /* Try res_id = 0 first so QuickTime 6's native MP3/WAV/AIFF Movie Importer
+         * handles raw audio files, then fall back to data-fork movie (-1) for MP4/M4A. */
+        short res_id = 0;
+        Boolean changed = false;
+        err = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, (short)kAuQtNewMovieActive, &changed);
+        if (err != noErr || !movie) {
+            movie = NULL;
+            res_id = kAuQtMovieInDataForkResID;
+            changed = false;
+            err = QT.NewMovieFromFile(&movie, mref, &res_id, NULL, (short)kAuQtNewMovieActive, &changed);
+            if (err != noErr)
+                movie = NULL;
+        }
+        QT.CloseMovieFile(mref);
+    }
+
+    if (!movie) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "QuickTime could not open audio (err %d, %lu KB)", (int)err,
+                 (unsigned long)(q->direct_written / 1024u));
+        set_error(q, msg);
+        return;
+    }
+
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)q->win);
+
+    QT.SetMovieGWorld(movie, (CGrafPtr)q->win, NULL);
+    compute_rects(q);
+    Rect bounds = to_qd_rect(q->win_rect);
+    AuQtMC mc = QT.NewMovieController(movie, &bounds, kAuQtMcTopLeftMovie | kAuQtMcScaleMovieToFit);
+    if (!mc) {
+        QT.DisposeMovie(movie);
+        SetPort(saved);
+        set_error(q, "QuickTime could not create MovieController");
+        return;
+    }
+
+    q->movie = movie;
+    q->mc = mc;
+    q->auto_started = false;
+    q->state = QT_PLAYING;
+    q->status_msg[0] = 0;
+    set_counted(q, true);
+
+    apply_mc_geometry(q, true);
+    if (QT.MCDoAction) {
+        QT.MCDoAction(q->mc, kAuQtMcActionPlay, (void *)0x00010000L);
+        q->auto_started = true;
+    }
+    if (q->mc_visible)
+        QT.MCDraw(q->mc, q->win);
+    SetPort(saved);
+}
+
 /* ---- Public API ---- */
 
 MacQtPlayer *mac_qt_new(WindowPtr win)
@@ -1391,6 +1750,7 @@ void mac_qt_stop(MacQtPlayer *q)
         SetPort(saved);
     }
     close_webm_temp(q, true);
+    direct_cleanup(q, true);
 
     q->state = QT_IDLE;
     q->pending_range = false;
@@ -1472,9 +1832,20 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
         hls_start_fetch(q, q->url, true);
         return true;
     }
-    if (!is_http_url(url)) {
-        set_error(q, "QuickTime streaming currently supports http:// URLs (or https:// .m3u8 HLS)");
-        return false;
+    bool compact_audio = (doc_rect.y1 - doc_rect.y0) <= 48;
+    if (is_direct_audio_url(url) || compact_audio || !is_http_url(url)) {
+        if (!is_http_or_https_url(url)) {
+            set_error(q, "QuickTime playback requires an http:// or https:// URL");
+            return false;
+        }
+        q->url = au_strndup(url, strlen(url));
+        q->final_url = au_strndup(url, strlen(url));
+        q->direct_mode = true;
+        q->state = QT_FETCHING;
+        set_counted(q, true);
+        set_status(q, "Loading audio...");
+        direct_start_fetch(q, q->url);
+        return true;
     }
 
     q->url = au_strndup(url, strlen(url));
@@ -1861,6 +2232,23 @@ void mac_qt_idle(MacQtPlayer *q)
         if (q->hls_pending_seg_done) {
             q->hls_pending_seg_done = false;
             hls_handle_seg_done(q);
+            return;
+        }
+    }
+
+    /* Drive direct HTTP/HTTPS temp-file audio/media state machine */
+    if (q->direct_mode) {
+        if (q->direct_pending_fail) {
+            char msg[128];
+            q->direct_pending_fail = false;
+            snprintf(msg, sizeof msg, "%s", q->direct_err[0] ? q->direct_err : "Audio playback failed");
+            set_error(q, msg);
+            return;
+        }
+        if (q->direct_pending_open) {
+            q->direct_pending_open = false;
+            set_status(q, "Opening in QuickTime...");
+            direct_open_movie(q);
             return;
         }
     }

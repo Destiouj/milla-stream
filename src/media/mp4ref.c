@@ -2074,13 +2074,20 @@ bool au_mp4_is_video_type(const char *mime, const char *url)
         if (au_ieq(mime, mlen, "video/mp4", 9) || au_ieq(mime, mlen, "video/x-m4v", 11) ||
             au_ieq(mime, mlen, "video/quicktime", 15) || au_ieq(mime, mlen, "audio/mp4", 9) ||
             au_ieq(mime, mlen, "audio/x-m4a", 11) || au_ieq(mime, mlen, "audio/webm", 10) ||
-            au_ieq(mime, mlen, "video/webm", 10) || au_ieq(mime, mlen, "application/vnd.apple.mpegurl", 29) ||
+            au_ieq(mime, mlen, "video/webm", 10) || au_ieq(mime, mlen, "audio/mpeg", 10) ||
+            au_ieq(mime, mlen, "audio/mp3", 9) || au_ieq(mime, mlen, "audio/x-mp3", 11) ||
+            au_ieq(mime, mlen, "audio/mpeg3", 11) || au_ieq(mime, mlen, "audio/x-mpeg-3", 14) ||
+            au_ieq(mime, mlen, "audio/wav", 9) || au_ieq(mime, mlen, "audio/x-wav", 11) ||
+            au_ieq(mime, mlen, "audio/wave", 10) || au_ieq(mime, mlen, "audio/aiff", 10) ||
+            au_ieq(mime, mlen, "audio/x-aiff", 12) || au_ieq(mime, mlen, "application/vnd.apple.mpegurl", 29) ||
             au_ieq(mime, mlen, "application/x-mpegurl", 21) || au_ieq(mime, mlen, "audio/mpegurl", 13) ||
             au_ieq(mime, mlen, "audio/x-mpegurl", 15))
             return true;
     }
     if (url && (has_ci_suffix(url, ".mp4") || has_ci_suffix(url, ".m4v") || has_ci_suffix(url, ".mov") ||
-                has_ci_suffix(url, ".m4a") || has_ci_suffix(url, ".webm") || has_ci_suffix(url, ".m3u8")))
+                has_ci_suffix(url, ".m4a") || has_ci_suffix(url, ".webm") || has_ci_suffix(url, ".m3u8") ||
+                has_ci_suffix(url, ".mp3") || has_ci_suffix(url, ".wav") || has_ci_suffix(url, ".aif") ||
+                has_ci_suffix(url, ".aiff")))
         return true;
     return false;
 }

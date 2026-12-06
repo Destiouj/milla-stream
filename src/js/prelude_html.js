@@ -1118,6 +1118,7 @@ defProps(HTMLMediaElement.prototype, {
                 try {
                     self.dispatchEvent(new Event('loadstart'));
                     self.dispatchEvent(new Event('loadedmetadata'));
+                    self.dispatchEvent(new Event('loadeddata'));
                     self.dispatchEvent(new Event('canplay'));
                     self.dispatchEvent(new Event('canplaythrough'));
                     if (self.autoplay && self.currentSrc && N.mediaPlay)
@@ -1138,6 +1139,7 @@ defProps(HTMLMediaElement.prototype, {
             try {
                 self.dispatchEvent(new Event('loadstart'));
                 self.dispatchEvent(new Event('loadedmetadata'));
+                self.dispatchEvent(new Event('loadeddata'));
                 self.dispatchEvent(new Event('canplay'));
                 self.dispatchEvent(new Event('play'));
                 self.dispatchEvent(new Event('playing'));
@@ -1145,7 +1147,16 @@ defProps(HTMLMediaElement.prototype, {
         });
         return Promise.resolve();
     },
-    pause() { this._auPaused = true; },
+    pause() {
+        const wasPlaying = this._auPaused === false;
+        this._auPaused = true;
+        if (wasPlaying) {
+            const self = this;
+            queueMicrotask(() => {
+                try { self.dispatchEvent(new Event('pause')); } catch (_) {}
+            });
+        }
+    },
     load() {
         const src = this.currentSrc;
         if (!src) return;
@@ -1154,6 +1165,7 @@ defProps(HTMLMediaElement.prototype, {
             try {
                 self.dispatchEvent(new Event('loadstart'));
                 self.dispatchEvent(new Event('loadedmetadata'));
+                self.dispatchEvent(new Event('loadeddata'));
                 self.dispatchEvent(new Event('canplay'));
                 self.dispatchEvent(new Event('canplaythrough'));
                 if (self.autoplay && N.mediaPlay)
@@ -1164,6 +1176,11 @@ defProps(HTMLMediaElement.prototype, {
     canPlayType(type) {
         const s = String(type || '').toLowerCase().trim();
         const mime = s.split(';')[0].trim();
+        if (mime === 'audio/mpeg' || mime === 'audio/mp3' || mime === 'audio/x-mp3' ||
+            mime === 'audio/mpeg3' || mime === 'audio/x-mpeg-3' ||
+            mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave' ||
+            mime === 'audio/aiff' || mime === 'audio/x-aiff')
+            return 'probably';
         if (mime === 'video/mp4' || mime === 'video/x-m4v' || mime === 'video/quicktime' ||
             mime === 'audio/mp4' || mime === 'audio/x-m4a' || mime === 'audio/aac' ||
             mime === 'audio/webm' || mime === 'video/webm')
@@ -1175,25 +1192,39 @@ defProps(HTMLMediaElement.prototype, {
     },
     get paused() { return this._auPaused !== false; },
     get ended() { return false; },
-    get currentTime() { return 0; },
-    set currentTime(v) {},
+    get currentTime() { return typeof this._auTime === 'number' ? this._auTime : 0; },
+    set currentTime(v) {
+        const t = Number(v);
+        if (Number.isFinite(t) && t >= 0) this._auTime = t;
+    },
     get duration() { return NaN; },
-    get volume() { return 1; },
-    set volume(v) {},
-    get muted() { return false; },
-    set muted(v) {},
+    get volume() { return typeof this._auVol === 'number' ? this._auVol : 1; },
+    set volume(v) {
+        const n = Number(v);
+        if (Number.isFinite(n)) this._auVol = Math.max(0, Math.min(1, n));
+    },
+    get muted() { return !!this._auMuted; },
+    set muted(v) { this._auMuted = !!v; },
     get readyState() { return this.currentSrc ? 4 : 0; },
     get networkState() { return this.currentSrc ? 1 : 3; },
     get error() { return null; },
     get currentSrc() {
         if (this.src) return this.src;
         const s = this.querySelector && this.querySelector('source[src]');
-        return s ? (s.src || s.getAttribute('src') || '') : '';
+        if (!s) return '';
+        const v = s.src || s.getAttribute('src') || '';
+        return v ? resolveUrl(v) : '';
     },
-    get playbackRate() { return 1; },
-    set playbackRate(v) {},
-    get defaultPlaybackRate() { return 1; },
-    set defaultPlaybackRate(v) {},
+    get playbackRate() { return typeof this._auRate === 'number' ? this._auRate : 1; },
+    set playbackRate(v) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) this._auRate = n;
+    },
+    get defaultPlaybackRate() { return typeof this._auDefRate === 'number' ? this._auDefRate : 1; },
+    set defaultPlaybackRate(v) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) this._auDefRate = n;
+    },
     get seeking() { return false; },
     get buffered() { return emptyRanges(); },
     get played() { return emptyRanges(); },
