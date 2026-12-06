@@ -595,6 +595,7 @@ void au_memory_text(const struct AuPageMemory *m, char *out, size_t cap);
 /* The active tab's scroll position (0, 0 without a tab). */
 void au_bw_scroll_pos(AuBrowserWindow *w, int *x, int *y);
 
+struct AuLayoutScrollBar;
 /* Native inner scrollbars for overflow: auto/scroll containers on the page
  * (rects are already in window coordinates, clipped to w->layout.page). */
 int au_bw_scrollbars(AuBrowserWindow *w, struct AuLayoutScrollBar *out, int max);

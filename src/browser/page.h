@@ -690,6 +690,7 @@ bool au_page_find(AuPage *p, const char *text, bool forward, bool case_sensitive
 /* Scrolls an inner scrolling box under document point (x, y) by (dx,
  * dy). Returns false when none can move: the browser then scrolls the
  * viewport. */
+struct AuLayoutScrollBar;
 bool au_page_scroll(AuPage *p, int x, int y, int dx, int dy);
 int au_page_scrollbars(const AuPage *p, int view_w, int view_h, struct AuLayoutScrollBar *out, int max);
 bool au_page_scroll_container(AuPage *p, uintptr_t id, bool horiz, int val);
