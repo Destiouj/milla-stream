@@ -2,6 +2,8 @@
 #include "updater_mac.h"
 
 #include "browser/credits.h"
+#include "browser/pq_sign.h"
+#include "core/hash.h"
 #include "mac.h"
 #include "net/net.h"
 
@@ -9,7 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UPDATER_MANIFEST_URL "http://os94ever.arph.org/updates.txt"
+/* Strictly HTTPS + Post-Quantum (SLH-DSA-SHA2-128s) signed build list.
+ * Classic Mac OS 9 browsers keep using plain http://os94ever.arph.org/
+ * while Milla's in-app updater downloads ONLY over HTTPS and verifies
+ * key-start, key-end, SLH-DSA signature, anti-rollback seq, and SHA-256. */
+#define UPDATER_MANIFEST_URL "https://os94ever.arph.org/signed-updates.txt"
 #define UPDATER_MAX_BUILDS   24
 #define UPDATER_POPUP_MENU   164
 
@@ -18,6 +24,8 @@ typedef struct UpBuild {
     char sha[16];
     char date[16];
     uint32_t size;
+    uint8_t sha256[32];
+    bool has_sha256;
     char url[256];
     char notes[256];
 } UpBuild;
@@ -48,6 +56,14 @@ typedef struct Updater {
     uint32_t dl_received;
     uint32_t dl_total;
     uint32_t dl_last_kb;
+    AuSha256 dl_sha;
+
+    /* Startup silent policy check + signed blacklist enforcement */
+    bool startup_silent;
+    bool blacklisted;
+    bool pending_blacklist;
+    char blacklist_reason[160];
+    uint32_t manifest_seq;
 
     /* Streaming MacBinary II decoder state */
     int mb_phase; /* 0=hdr 1=data 2=dpad 3=rsrc 4=done */
@@ -202,7 +218,12 @@ static void cancel_active_transfer(void)
     g_up.pending_fail = false;
 }
 
-/* ---- Manifest parser (version|sha|date|size|url[|notes] per line) ---- */
+static bool is_https_url(const char *u)
+{
+    return u && strlen(u) >= 8 && au_ieq(u, 8, "https://", 8);
+}
+
+/* ---- Signed Build List parser (verified by SLH-DSA-SHA2-128s first!) ---- */
 
 static void decode_notes(const char *src, char *dst, size_t cap)
 {
@@ -218,61 +239,73 @@ static void decode_notes(const char *src, char *dst, size_t cap)
     dst[i] = 0;
 }
 
-static void parse_manifest(const char *text, size_t len)
+static bool parse_verified_manifest(const char *text, size_t len, char *err_buf, size_t err_cap)
 {
-    g_up.nbuilds = 0;
-    bool last_added = false;
+    UpBuild tmp_builds[UPDATER_MAX_BUILDS];
+    int ntmp = 0;
+    uint32_t seq = 0;
+    bool is_denied = false;
+    char deny_reason[160] = "";
+
     size_t pos = 0;
     while (pos < len) {
         size_t eol = pos;
         while (eol < len && text[eol] != '\n' && text[eol] != '\r')
             eol++;
         size_t llen = eol - pos;
-        if (llen > 7 && memcmp(text + pos, "#notes|", 7) == 0 && last_added && g_up.nbuilds > 0) {
-            char nline[512];
-            size_t nlen = llen - 7;
-            if (nlen >= sizeof nline)
-                nlen = sizeof(nline) - 1;
-            memcpy(nline, text + pos + 7, nlen);
-            nline[nlen] = 0;
-            UpBuild *prev = &g_up.builds[g_up.nbuilds - 1];
-            decode_notes(nline, prev->notes, sizeof prev->notes);
-        } else if (llen > 0 && text[pos] != '#') {
-            last_added = false;
-            if (g_up.nbuilds < UPDATER_MAX_BUILDS) {
-                char line[640];
-                if (llen >= sizeof line)
-                    llen = sizeof(line) - 1;
-                memcpy(line, text + pos, llen);
-                line[llen] = 0;
+        if (llen > 0) {
+            char line[640];
+            if (llen >= sizeof line)
+                llen = sizeof(line) - 1;
+            memcpy(line, text + pos, llen);
+            line[llen] = 0;
 
-                char *p1 = strchr(line, '|');
-                char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
-                char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
-                char *p4 = p3 ? strchr(p3 + 1, '|') : NULL;
-                if (p1 && p2 && p3 && p4) {
-                    char *p5 = strchr(p4 + 1, '|');
-                    *p1 = *p2 = *p3 = *p4 = 0;
-                    if (p5)
-                        *p5 = 0;
-                    const char *ver = line;
-                    const char *sha = p1 + 1;
-                    const char *date = p2 + 1;
-                    const char *szs = p3 + 1;
-                    const char *url = p4 + 1;
-                    const char *notes = p5 ? (p5 + 1) : "";
-                    if (ver[0] && url[0]) {
-                        UpBuild *b = &g_up.builds[g_up.nbuilds++];
-                        memset(b, 0, sizeof *b);
-                        snprintf(b->version, sizeof b->version, "%s", ver);
-                        snprintf(b->sha, sizeof b->sha, "%s", sha);
-                        snprintf(b->date, sizeof b->date, "%s", date);
-                        b->size = (uint32_t)strtoul(szs, NULL, 10);
-                        snprintf(b->url, sizeof b->url, "%s", url);
-                        if (notes[0])
-                            decode_notes(notes, b->notes, sizeof b->notes);
-                        last_added = true;
+            if (strncmp(line, "seq|", 4) == 0) {
+                seq = (uint32_t)strtoul(line + 4, NULL, 10);
+            } else if (strncmp(line, "allow|", 6) == 0 && ntmp < UPDATER_MAX_BUILDS) {
+                /* allow|ver|sha|date|size|sha256_hex|https_url|notes */
+                char *f[7];
+                char *p = line + 6;
+                bool ok = true;
+                for (int i = 0; i < 6; i++) {
+                    f[i] = p;
+                    char *bar = strchr(p, '|');
+                    if (!bar) {
+                        ok = false;
+                        break;
                     }
+                    *bar = 0;
+                    p = bar + 1;
+                }
+                f[6] = p; /* notes (may be empty) */
+                if (ok && f[0][0] && is_https_url(f[5])) {
+                    uint8_t digest[32];
+                    if (au_pq_hex_to_bytes32(f[4], digest)) {
+                        UpBuild *b = &tmp_builds[ntmp++];
+                        memset(b, 0, sizeof *b);
+                        snprintf(b->version, sizeof b->version, "%s", f[0]);
+                        snprintf(b->sha, sizeof b->sha, "%s", f[1]);
+                        snprintf(b->date, sizeof b->date, "%s", f[2]);
+                        b->size = (uint32_t)strtoul(f[3], NULL, 10);
+                        memcpy(b->sha256, digest, 32);
+                        b->has_sha256 = true;
+                        snprintf(b->url, sizeof b->url, "%s", f[5]);
+                        if (f[6][0])
+                            decode_notes(f[6], b->notes, sizeof b->notes);
+                    }
+                }
+            } else if (strncmp(line, "deny|", 5) == 0) {
+                char *ver = line + 5;
+                char *bar = strchr(ver, '|');
+                const char *reason = "This build has been revoked.";
+                if (bar) {
+                    *bar = 0;
+                    if (bar[1])
+                        reason = bar + 1;
+                }
+                if (strcmp(ver, AU_VERSION) == 0) {
+                    is_denied = true;
+                    snprintf(deny_reason, sizeof deny_reason, "%s", reason);
                 }
             }
         }
@@ -280,16 +313,47 @@ static void parse_manifest(const char *text, size_t len)
         while (pos < len && (text[pos] == '\n' || text[pos] == '\r'))
             pos++;
     }
+
+    if (seq == 0) {
+        snprintf(err_buf, err_cap, "Signed build list missing sequence number.");
+        return false;
+    }
+    if (g_browser && seq < (uint32_t)g_browser->prefs.updates_min_seq) {
+        snprintf(err_buf, err_cap, "Rejected outdated build list (rollback seq %lu < %d).",
+                 (unsigned long)seq, g_browser->prefs.updates_min_seq);
+        return false;
+    }
+    if (g_browser && (int)seq > g_browser->prefs.updates_min_seq)
+        g_browser->prefs.updates_min_seq = (int)seq;
+
+    g_up.manifest_seq = seq;
+    g_up.nbuilds = ntmp;
+    if (ntmp > 0)
+        memcpy(g_up.builds, tmp_builds, (size_t)ntmp * sizeof(UpBuild));
     g_up.loaded_once = true;
+
+    if (is_denied) {
+        g_up.blacklisted = true;
+        g_up.pending_blacklist = true;
+        snprintf(g_up.blacklist_reason, sizeof g_up.blacklist_reason, "%s", deny_reason);
+    }
+    return true;
 }
 
-/* ---- Manifest HTTP fetch ---- */
+/* ---- Manifest HTTPS fetch ---- */
 
 static void man_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
 {
     (void)ctx;
     if (t != g_up.xfer)
         return;
+    if (r->url && !is_https_url(r->url)) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Refused non-HTTPS redirect for update list.");
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+        return;
+    }
     if (r->status < 200 || r->status >= 300) {
         snprintf(g_up.err_msg, sizeof g_up.err_msg, "Update check failed (HTTP %d).", r->status);
         g_up.pending_fail = true;
@@ -304,7 +368,7 @@ static void man_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t l
     if (t != g_up.xfer || g_up.pending_fail)
         return;
     if (g_up.manifest_buf.len + len > 65536u) {
-        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Update manifest too large.");
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Signed build list too large.");
         g_up.pending_fail = true;
         au_http_cancel(t);
         g_up.xfer = NULL;
@@ -324,7 +388,7 @@ static void man_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
         return;
 
     if (err != AU_NET_OK) {
-        if (!g_up.startup_prompt) {
+        if (!g_up.startup_silent) {
             snprintf(g_up.status, sizeof g_up.status, "Check failed: %s", au_net_error_name(err));
             g_up.status_gen++;
         } else {
@@ -336,29 +400,57 @@ static void man_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
         return;
     }
 
-    parse_manifest(g_up.manifest_buf.data ? g_up.manifest_buf.data : "", g_up.manifest_buf.len);
+    char *verified_body = NULL;
+    size_t verified_len = 0;
+    char verr[160] = "";
+    bool sig_ok = au_pq_verify_signed_list(g_up.manifest_buf.data ? g_up.manifest_buf.data : "",
+                                           g_up.manifest_buf.len, AU_MILLA_PQ_PUBKEY,
+                                           &verified_body, &verified_len, verr, sizeof verr);
     au_buf_free(&g_up.manifest_buf);
     au_buf_init(&g_up.manifest_buf);
 
+    if (!sig_ok) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "%s", verr[0] ? verr : "PQ signature verification failed.");
+        set_status_text(g_up.err_msg);
+        if (!g_up.startup_silent)
+            g_up.pending_fail = true;
+        return;
+    }
+
+    bool parse_ok = parse_verified_manifest(verified_body, verified_len, verr, sizeof verr);
+    au_free(verified_body);
+    if (!parse_ok) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "%s", verr[0] ? verr : "Invalid signed build list.");
+        set_status_text(g_up.err_msg);
+        if (!g_up.startup_silent)
+            g_up.pending_fail = true;
+        return;
+    }
+
+    if (g_up.blacklisted) {
+        set_status_text("This Milla build is blacklisted!");
+        return;
+    }
+
     if (g_up.nbuilds == 0) {
-        set_status_text("No builds found on server.");
+        set_status_text("No approved builds in signed list.");
         return;
     }
 
     if (compare_ver(g_up.builds[0].version, AU_VERSION) > 0) {
         char msg[128];
-        snprintf(msg, sizeof msg, "Update %s available (current: %s)", g_up.builds[0].version, AU_VERSION);
+        snprintf(msg, sizeof msg, "Verified update %s available (current: %s)", g_up.builds[0].version, AU_VERSION);
         set_status_text(msg);
         if (g_up.startup_prompt)
             g_up.pending_prompt = true;
     } else {
         char msg[128];
-        snprintf(msg, sizeof msg, "Milla %s is up to date", AU_VERSION);
+        snprintf(msg, sizeof msg, "Milla %s is up to date (PQ verified)", AU_VERSION);
         set_status_text(msg);
     }
 }
 
-static void start_manifest_check(bool prompt_on_newer)
+static void start_manifest_check(bool prompt_on_newer, bool silent)
 {
     if (g_up.state != UP_IDLE)
         return;
@@ -370,19 +462,20 @@ static void start_manifest_check(bool prompt_on_newer)
 
     g_up.state = UP_CHECKING;
     g_up.startup_prompt = prompt_on_newer;
+    g_up.startup_silent = silent;
     g_up.pending_prompt = false;
     g_up.pending_fail = false;
     g_up.err_msg[0] = 0;
     au_buf_free(&g_up.manifest_buf);
     au_buf_init(&g_up.manifest_buf);
-    set_status_text("Checking for updates...");
+    set_status_text("Verifying PQ signed build list...");
 
     AuHttpRequest rq;
     au_http_request_init(&rq, UPDATER_MANIFEST_URL);
     rq.dest = AU_DEST_EMPTY;
     rq.mode = AU_MODE_NO_CORS;
     rq.no_cache = true;
-    rq.allow_http_fallback = true;
+    rq.allow_http_fallback = false;
     rq.total_timeout_ms = 20000;
 
     AuHttpCallbacks cb;
@@ -525,6 +618,13 @@ static void dl_cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r
     (void)ctx;
     if (t != g_up.xfer)
         return;
+    if (r->url && !is_https_url(r->url)) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Refused non-HTTPS redirect for update download.");
+        g_up.pending_fail = true;
+        au_http_cancel(t);
+        g_up.xfer = NULL;
+        return;
+    }
     if (r->status < 200 || r->status >= 300) {
         snprintf(g_up.err_msg, sizeof g_up.err_msg, "Download failed (HTTP %d).", r->status);
         g_up.pending_fail = true;
@@ -541,6 +641,7 @@ static void dl_cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t le
     (void)ctx;
     if (t != g_up.xfer || g_up.pending_fail || g_up.pending_apply)
         return;
+    au_sha256_update(&g_up.dl_sha, data, len);
     if (!feed_macbinary((const uint8_t *)data, len)) {
         g_up.pending_fail = true;
         au_http_cancel(t);
@@ -582,6 +683,21 @@ static void dl_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
         g_up.pending_fail = true;
         return;
     }
+    if (g_up.target_idx < 0 || g_up.target_idx >= g_up.nbuilds || !g_up.builds[g_up.target_idx].has_sha256) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Missing signed SHA-256 hash for target build.");
+        g_up.pending_fail = true;
+        return;
+    }
+    uint8_t got_sha[32];
+    au_sha256_out(&g_up.dl_sha, got_sha);
+    uint8_t diff = 0;
+    for (int i = 0; i < 32; i++)
+        diff |= (uint8_t)(got_sha[i] ^ g_up.builds[g_up.target_idx].sha256[i]);
+    if (diff != 0) {
+        snprintf(g_up.err_msg, sizeof g_up.err_msg, "Binary SHA-256 mismatch! Update rejected.");
+        g_up.pending_fail = true;
+        return;
+    }
     g_up.pending_apply = true;
 }
 
@@ -591,6 +707,10 @@ static void start_install_build(int idx)
         return;
     if (g_up.state != UP_IDLE)
         return;
+    if (!g_up.builds[idx].has_sha256 || !is_https_url(g_up.builds[idx].url)) {
+        show_err_alert("Refusing unsigned or non-HTTPS update entry.");
+        return;
+    }
     AuNet *net = g_app ? au_app_net(g_app) : NULL;
     if (!net) {
         show_err_alert("Network stack is not available.");
@@ -602,6 +722,7 @@ static void start_install_build(int idx)
     g_up.dl_received = 0;
     g_up.dl_total = g_up.builds[idx].size;
     g_up.dl_last_kb = 0;
+    au_sha256_init(&g_up.dl_sha);
     g_up.mb_phase = 0;
     g_up.mb_hdr_len = 0;
     g_up.mb_dlen = g_up.mb_dpad = g_up.mb_rlen = g_up.mb_pos = 0;
@@ -612,7 +733,7 @@ static void start_install_build(int idx)
     g_up.new_spec.name[0] = 0;
 
     char msg[128];
-    snprintf(msg, sizeof msg, "Downloading Milla %s...", g_up.builds[idx].version);
+    snprintf(msg, sizeof msg, "Downloading Milla %s (HTTPS)...", g_up.builds[idx].version);
     set_status_text(msg);
 
     AuHttpRequest rq;
@@ -620,7 +741,7 @@ static void start_install_build(int idx)
     rq.dest = AU_DEST_EMPTY;
     rq.mode = AU_MODE_NO_CORS;
     rq.no_cache = true;
-    rq.allow_http_fallback = true;
+    rq.allow_http_fallback = false;
     rq.total_timeout_ms = 5u * 60u * 1000u;
 
     AuHttpCallbacks cb;
@@ -767,8 +888,9 @@ void mac_updater_startup(void)
         }
     }
 
-    if (g_browser && g_browser->prefs.check_updates)
-        start_manifest_check(true);
+    /* Always fetch the PQ-signed build list on startup to enforce revocations/blacklist;
+     * check_updates controls whether non-critical update prompts appear. */
+    start_manifest_check(g_browser && g_browser->prefs.check_updates, true);
 }
 
 bool mac_updater_busy(void)
@@ -786,14 +908,41 @@ void mac_updater_idle(void)
             FSpDelete(&old_spec);
     }
 
+    if (g_up.pending_blacklist) {
+        g_up.pending_blacklist = false;
+        char hdr[192];
+        snprintf(hdr, sizeof hdr,
+                 "Milla %s has been blacklisted by the maintainer and cannot run.", AU_VERSION);
+        Str255 pHdr, pReason;
+        mac_pstr(hdr, pHdr);
+        mac_pstr(g_up.blacklist_reason[0] ? g_up.blacklist_reason : "This build was revoked.", pReason);
+        ParamText(pHdr, pReason, (ConstStringPtr) "\p", (ConstStringPtr) "\p");
+        InitCursor();
+        int safe_idx = -1;
+        for (int i = 0; i < g_up.nbuilds; i++) {
+            if (strcmp(g_up.builds[i].version, AU_VERSION) != 0) {
+                safe_idx = i;
+                break;
+            }
+        }
+        if (StopAlert(139, NULL) == 1 && safe_idx >= 0) {
+            start_install_build(safe_idx);
+        } else {
+            g_quitting = true;
+        }
+        return;
+    }
+
     if (g_up.pending_fail) {
         char msg[160];
         snprintf(msg, sizeof msg, "%s", g_up.err_msg[0] ? g_up.err_msg : "Update failed.");
         bool was_dl = (g_up.state == UP_DOWNLOADING);
         cancel_active_transfer();
         set_status_text(msg);
-        if (was_dl || !g_up.startup_prompt)
+        if (was_dl || !g_up.startup_silent)
             show_err_alert(msg);
+        if (g_up.blacklisted)
+            g_quitting = true;
         return;
     }
 
@@ -977,7 +1126,7 @@ void prefs_updater_build(WindowPtr win, ControlHandle pane, short y_row)
 
     /* Automatically fetch build list once when opening Preferences if not loaded yet. */
     if (!g_up.loaded_once && g_up.state == UP_IDLE)
-        start_manifest_check(false);
+        start_manifest_check(false, false);
 }
 
 bool prefs_updater_click(ControlHandle c)
@@ -989,7 +1138,7 @@ bool prefs_updater_click(ControlHandle c)
             cancel_active_transfer();
             set_status_text("Download cancelled.");
         } else {
-            start_manifest_check(false);
+            start_manifest_check(false, false);
         }
         refresh_prefs_controls(true);
         return true;

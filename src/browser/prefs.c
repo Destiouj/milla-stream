@@ -92,6 +92,7 @@ static const Key keys[] = {
     S("cookies.sites", cookie_sites),
     B("links.external_new_window", external_new_window),
     B("updates.check_on_startup", check_updates),
+    I("updates.min_seq", updates_min_seq, 0, 1000000000),
     S("github.token", github_token),
     S("blocking.lists", block_lists),
     S("blocking.custom", block_custom),
@@ -184,6 +185,7 @@ void au_prefs_init(AuPrefs *p)
     p->unload_idle_minutes = 30;
     p->unload_restored = true;
     p->check_updates = true;
+    p->updates_min_seq = 0;
 }
 
 void au_prefs_free(AuPrefs *p)

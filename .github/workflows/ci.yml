@@ -105,6 +105,9 @@ jobs:
         run: |
           mkdir -p _site/files _site/files/old _site/files/app _site/setup _site/tmp-h264
           echo "os94ever.arph.org" > _site/CNAME
+          if [ -f signed-updates.txt ]; then
+            cp signed-updates.txt _site/signed-updates.txt
+          fi
 
           cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
           cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"

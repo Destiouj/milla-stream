@@ -205,6 +205,27 @@ resource 'DITL' (138) {
 	}
 };
 
+/* 139: Blacklisted / revoked Milla build notice; ^0 is header, ^1 is reason. */
+resource 'ALRT' (139) {
+	{0, 0, 186, 460}, 139,
+	{
+		OK, visible, sound1;
+		OK, visible, sound1;
+		OK, visible, sound1;
+		OK, visible, sound1
+	},
+	alertPositionMainScreen
+};
+
+resource 'DITL' (139) {
+	{
+		{152, 294, 172, 446}, Button { enabled, "Update to Safe Build" };
+		{152, 186, 172, 282}, Button { enabled, "Quit Milla" };
+		{12, 70, 56, 446}, StaticText { disabled, "^0" };
+		{62, 70, 142, 446}, StaticText { disabled, "^1" }
+	}
+};
+
 /* 135: a cookie's or site's details in the Cookies window, ^0 to ^3. */
 resource 'ALRT' (135) {
 	{0, 0, 250, 460}, 135,

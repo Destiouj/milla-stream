@@ -98,6 +98,10 @@ jobs:
           echo "Building Milla version: $(tools/version.sh)"
       - name: Test Opus Decoder on host
         run: sh opus-sdec/test/run_host_test.sh
+      - name: Test PQ SLH-DSA-SHA2-128s verifier on host
+        run: |
+          cc -std=c99 -Wall -Wextra -Isrc tools/test-pq-verify.c src/browser/pq_sign.c src/core/hash.c -o /tmp/test-pq-verify
+          /tmp/test-pq-verify signed-updates.txt
       - name: Build Milla
         run: ./build.sh ppc
       - name: Build Opus Decoder (QuickTime 6 sdec)

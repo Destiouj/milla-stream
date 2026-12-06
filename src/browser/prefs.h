@@ -142,8 +142,10 @@ typedef struct AuPrefs {
     /* URLs other applications open (the GURL Apple event) go to a new
      * window rather than a new tab in the front window. */
     bool external_new_window;
-    /* Check http://os94ever.arph.org/updates.txt on startup for newer builds. */
+    /* Check https://os94ever.arph.org/signed-updates.txt on startup for newer builds. */
     bool check_updates;
+    /* Highest verified PQ-signed build list sequence number (anti-rollback). */
+    int updates_min_seq;
     /* Optional GitHub fine-grained token for direct Report a Problem uploads
      * to Destiouj/milla-v (never included in bug reports). */
     char *github_token;
