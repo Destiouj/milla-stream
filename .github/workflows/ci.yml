@@ -100,6 +100,7 @@ jobs:
       - name: Build plain-HTTP portal
         env:
           GH_TOKEN: ${{ github.token }}
+          MILLA_PQ_SIGNING_KEY: ${{ secrets.MILLA_PQ_SIGNING_KEY }}
           VERSION: ${{ needs.ppc.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
@@ -112,6 +113,25 @@ jobs:
           cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
           cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
           cp "artifacts/Milla-${VERSION}.app.bin" "_site/files/app/Milla-${VERSION}.app.bin"
+
+          if [ -n "${MILLA_PQ_SIGNING_KEY:-}" ]; then
+            KEY_FILE="$RUNNER_TEMP/milla_pq.key"
+            printf '%s\n' "$MILLA_PQ_SIGNING_KEY" | tr -d ' \r\n' > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "https://os94ever.arph.org/signed-updates.txt" && \
+               python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
+                 --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
+              cp "$RUNNER_TEMP/live-signed.txt" _site/signed-updates.txt
+            fi
+            CUR_NOTES=$(git log -1 --pretty=%s)
+            python3 tools/sign-updates.py approve "${VERSION}" \
+              --local "_site/files/app/Milla-${VERSION}.app.bin" \
+              --sha "${SHA:0:7}" \
+              --notes "$CUR_NOTES" \
+              --key "$KEY_FILE" \
+              --file _site/signed-updates.txt
+            rm -f "$KEY_FILE" "$RUNNER_TEMP/live-signed.txt"
+          fi
           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
 
