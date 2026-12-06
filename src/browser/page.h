@@ -691,6 +691,8 @@ bool au_page_find(AuPage *p, const char *text, bool forward, bool case_sensitive
  * dy). Returns false when none can move: the browser then scrolls the
  * viewport. */
 bool au_page_scroll(AuPage *p, int x, int y, int dx, int dy);
+int au_page_scrollbars(const AuPage *p, int view_w, int view_h, struct AuLayoutScrollBar *out, int max);
+bool au_page_scroll_container(AuPage *p, uintptr_t id, bool horiz, int val);
 /* Scroll snapping for the viewport: moves (*x, *y), where a scroll by a
  * distance from (ox, oy) would end in a vw by vh view, to the root's snap
  * position. False when the page does not snap or nothing moved. */

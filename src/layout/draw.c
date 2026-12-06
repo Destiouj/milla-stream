@@ -2574,6 +2574,14 @@ static void pop_clip(PCtx *P, LBlock *b, float ox, float oy, bool clipped)
 
 static void paint_scrollbars(PCtx *P, LBlock *b, float ox, float oy)
 {
+#if defined(AU_UA_KIND) && AU_UA_KIND == 0
+    /* Mac OS 9 uses native Control Manager scrollbars instead of painted overlays. */
+    (void)P;
+    (void)b;
+    (void)ox;
+    (void)oy;
+    return;
+#else
     if (!(b->b.flags & LF_SCROLLER) || (b->b.flags & LF_HIDDEN))
         return;
     /* scrollbar-width: none still scrolls but draws no bars (Tailwind's
@@ -2613,6 +2621,7 @@ static void paint_scrollbars(PCtx *P, LBlock *b, float ox, float oy)
         AuRadii r = {{3, 3, 3, 3}, {3, 3, 3, 3}};
         au_fill_rounded_rect(P->c, (AuRect){tx + 1, pb.y + pb.h - bw + 1, tw - 2, bw - 2}, &r, thumb);
     }
+#endif
 }
 
 static void paint_table_children(PCtx *P, LTableBox *t, float ox, float oy, int phase);

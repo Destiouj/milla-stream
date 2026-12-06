@@ -4829,6 +4829,20 @@ bool au_page_scroll(AuPage *p, int x, int y, int dx, int dy)
     return au_docview_scroll_at(p->dv, x, y, dx, dy);
 }
 
+int au_page_scrollbars(const AuPage *p, int view_w, int view_h, AuLayoutScrollBar *out, int max)
+{
+    if (!p || p->kind != K_DOC || !p->begun)
+        return 0;
+    return au_docview_scrollbars(p->dv, view_w, view_h, out, max);
+}
+
+bool au_page_scroll_container(AuPage *p, uintptr_t id, bool horiz, int val)
+{
+    if (!p || p->kind != K_DOC || !p->begun)
+        return false;
+    return au_docview_scroll_container(p->dv, id, horiz, val);
+}
+
 bool au_page_snap(AuPage *p, int vw, int vh, int ox, int oy, int *x, int *y)
 {
     if (p->kind != K_DOC || !p->begun)

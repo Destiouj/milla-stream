@@ -315,6 +315,22 @@ float au_layout_range_frac_at(AuLayout *L, AuElement *el, float lx);
 bool au_layout_scroll_at(AuLayout *L, float x, float y, float scroll_x, float scroll_y, float dx, float dy,
                          AuElement **scrolled);
 
+/* Native scrollbar descriptors for visible inner scroll containers
+ * (overflow: auto/scroll where content overflows). Coordinates are in
+ * document space (subtract view_x/view_y to get viewport coords). */
+typedef struct AuLayoutScrollBar {
+    uintptr_t id;
+    AuIRect rect;
+    int value;
+    int max;
+    int page;
+    bool horiz;
+} AuLayoutScrollBar;
+
+int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, float view_h,
+                         AuLayoutScrollBar *out, int max);
+bool au_layout_scroll_to_id(AuLayout *L, uintptr_t id, bool horiz, float val, AuElement **scrolled);
+
 /* For script (getBoundingClientRect, IntersectionObserver): el's border
  * box where it is drawn, in document coordinates with the document
  * scrolled to (view_x, view_y): moved by the scroll offsets of the

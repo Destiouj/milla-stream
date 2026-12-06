@@ -595,6 +595,11 @@ void au_memory_text(const struct AuPageMemory *m, char *out, size_t cap);
 /* The active tab's scroll position (0, 0 without a tab). */
 void au_bw_scroll_pos(AuBrowserWindow *w, int *x, int *y);
 
+/* Native inner scrollbars for overflow: auto/scroll containers on the page
+ * (rects are already in window coordinates, clipped to w->layout.page). */
+int au_bw_scrollbars(AuBrowserWindow *w, struct AuLayoutScrollBar *out, int max);
+bool au_bw_scroll_container(AuBrowserWindow *w, uintptr_t id, bool horiz, int val);
+
 /* What the painted chrome's controls do, for a port's own widgets. */
 /* The New Tab button: a blank tab at the end, made active, with the
  * keyboard focus in the address field. */

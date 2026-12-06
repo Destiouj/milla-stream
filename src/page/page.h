@@ -561,6 +561,10 @@ int au_docview_fragment_y(AuDocView *dv, const char *frag);
 /* Finds the first <video> element in dv and returns its document layout box. */
 bool au_docview_first_video_rect(AuDocView *dv, AuIRect *out);
 
+/* Native inner scrollbars for overflow: auto/scroll containers. */
+int au_docview_scrollbars(AuDocView *dv, int view_w, int view_h, AuLayoutScrollBar *out, int max);
+bool au_docview_scroll_container(AuDocView *dv, uintptr_t id, bool horiz, int val);
+
 /* ---- URLs ----
  * Resolves rel against base into out (cap bytes). A small, limited
  * resolver for the forms pages use (absolute, scheme-relative,

@@ -2878,6 +2878,29 @@ DV_ENTRY(bool, scroll_at, (AuDocView * dv, int x, int y, int dx, int dy), (dv, x
     return ok;
 }
 
+DV_ENTRY(int, scrollbars, (AuDocView * dv, int view_w, int view_h, AuLayoutScrollBar *out, int max),
+         (dv, view_w, view_h, out, max))
+{
+    if (!dv->doc || !dv->layout)
+        return 0;
+    return au_layout_scrollbars(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y,
+                                (float)view_w, (float)view_h, out, max);
+}
+
+DV_ENTRY(bool, scroll_container, (AuDocView * dv, uintptr_t id, bool horiz, int val), (dv, id, horiz, val))
+{
+    if (!dv->doc || !dv->layout)
+        return false;
+    AuElement *scrolled = NULL;
+    bool ok = au_layout_scroll_to_id(dv->layout, id, horiz, (float)val, &scrolled);
+    if (ok) {
+        invalidate_all(dv);
+        if (scrolled && dv->script)
+            au_docscript_element_scrolled(dv->script, scrolled);
+    }
+    return ok;
+}
+
 const char *au_docview_hover_link(const AuDocView *dv)
 {
     return dv->hover_link ? dv->hover_link : "";

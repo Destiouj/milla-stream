@@ -2353,6 +2353,43 @@ void au_bw_scroll_pos(AuBrowserWindow *w, int *x, int *y)
     *y = t ? t->scroll_y : 0;
 }
 
+int au_bw_scrollbars(AuBrowserWindow *w, AuLayoutScrollBar *out, int max)
+{
+    AuTab *t = au_bw_active_tab(w);
+    if (!t || !t->page || !out || max <= 0)
+        return 0;
+    AuIRect pr = w->layout.page;
+    int vw = pr.x1 - pr.x0;
+    int vh = pr.y1 - pr.y0;
+    if (vw <= 0 || vh <= 0)
+        return 0;
+    int n = au_page_scrollbars(t->page, vw, vh, out, max);
+    int keep = 0;
+    for (int i = 0; i < n; i++) {
+        AuIRect r = out[i].rect;
+        r.x0 += pr.x0 - t->scroll_x;
+        r.y0 += pr.y0 - t->scroll_y;
+        r.x1 += pr.x0 - t->scroll_x;
+        r.y1 += pr.y0 - t->scroll_y;
+        r = au_irect_intersect(r, pr);
+        if (out[i].horiz ? (r.x1 - r.x0 >= 32 && r.y1 - r.y0 >= 12)
+                         : (r.y1 - r.y0 >= 32 && r.x1 - r.x0 >= 12)) {
+            out[keep] = out[i];
+            out[keep].rect = r;
+            keep++;
+        }
+    }
+    return keep;
+}
+
+bool au_bw_scroll_container(AuBrowserWindow *w, uintptr_t id, bool horiz, int val)
+{
+    AuTab *t = au_bw_active_tab(w);
+    if (!t || !t->page)
+        return false;
+    return au_page_scroll_container(t->page, id, horiz, val);
+}
+
 /* Paints the Platinum chrome from the same accessors a native port
  * reads. */
 static void paint_chrome(AuBrowserWindow *w, AuCanvas *c, AuIRect clip)

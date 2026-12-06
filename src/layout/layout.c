@@ -2698,3 +2698,123 @@ int au_layout_image_users(AuLayout *L, const char *url, void (*fn)(void *ctx, Au
     }
     return count;
 }
+
+int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, float view_h,
+                         AuLayoutScrollBar *out, int max)
+{
+    if (!L || !L->root || !out || max <= 0)
+        return 0;
+    int count = 0;
+    LBox *b = L->root;
+    while (b && count < max) {
+        if (b->kind == LK_BLOCK && (b->flags & LF_SCROLLER) && !(b->flags & LF_HIDDEN) && b != L->root &&
+            b->node && au_is_element(b->node) && au_as_element(b->node)->box == b) {
+            const AuElement *el = au_as_element(b->node);
+            if (!(el->ns == AU_NS_HTML && (el->tag == AU_ATOM_html || el->tag == AU_ATOM_body))) {
+                LBlock *k = (LBlock *)b;
+                const AuStyleBox *s = b->style->box;
+                float vw = k->w - k->bw[1] - k->bw[3];
+                float vh = k->h - k->bw[0] - k->bw[2];
+                bool vbar = (k->sh > vh + 0.5f) &&
+                            (s->overflow_y == AU_OVERFLOW_AUTO || s->overflow_y == AU_OVERFLOW_SCROLL) && vh >= 36.0f;
+                bool hbar = (k->sw > vw + 0.5f) &&
+                            (s->overflow_x == AU_OVERFLOW_AUTO || s->overflow_x == AU_OVERFLOW_SCROLL) && vw >= 36.0f;
+                if (vbar || hbar) {
+                    AuRect vr;
+                    if (au_layout_element_visual_rect(L, el, view_x, view_y, &vr)) {
+                        int px0 = au_f2px(vr.x + k->bw[3]);
+                        int py0 = au_f2px(vr.y + k->bw[0]);
+                        int px1 = au_f2px(vr.x + k->bw[3] + vw);
+                        int py1 = au_f2px(vr.y + k->bw[0] + vh);
+                        if (px1 > (int)view_x && px0 < (int)(view_x + view_w) &&
+                            py1 > (int)view_y && py0 < (int)(view_y + view_h)) {
+                            if (vbar && count < max) {
+                                int r_y1 = hbar ? (py1 - 16) : py1;
+                                if (r_y1 - py0 >= 32 && px1 - px0 >= 24) {
+                                    int mx = au_f2px(k->sh - vh);
+                                    if (mx < 1) mx = 1;
+                                    int val = au_f2px(k->scroll_y);
+                                    if (val < 0) val = 0;
+                                    if (val > mx) val = mx;
+                                    out[count++] = (AuLayoutScrollBar){
+                                        (uintptr_t)b->node,
+                                        {px1 - 16, py0, px1, r_y1},
+                                        val, mx, au_f2px(vh), false
+                                    };
+                                }
+                            }
+                            if (hbar && count < max) {
+                                int r_x1 = vbar ? (px1 - 16) : px1;
+                                if (r_x1 - px0 >= 32 && py1 - py0 >= 24) {
+                                    int mx = au_f2px(k->sw - vw);
+                                    if (mx < 1) mx = 1;
+                                    int val = au_f2px(k->scroll_x);
+                                    if (val < 0) val = 0;
+                                    if (val > mx) val = mx;
+                                    out[count++] = (AuLayoutScrollBar){
+                                        (uintptr_t)b->node,
+                                        {px0, py1 - 16, r_x1, py1},
+                                        val, mx, au_f2px(vw), true
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (b->first && b->kind != LK_TEXT)
+            b = b->first;
+        else {
+            while (b && !b->next)
+                b = b->parent;
+            if (b)
+                b = b->next;
+        }
+    }
+    return count;
+}
+
+bool au_layout_scroll_to_id(AuLayout *L, uintptr_t id, bool horiz, float val, AuElement **scrolled)
+{
+    if (scrolled)
+        *scrolled = NULL;
+    if (!L || !L->root || id == 0)
+        return false;
+    LBox *b = L->root;
+    while (b) {
+        if (b->kind == LK_BLOCK && (b->flags & LF_SCROLLER) && (uintptr_t)b->node == id) {
+            LBlock *k = (LBlock *)b;
+            float vw = k->w - k->bw[1] - k->bw[3];
+            float vh = k->h - k->bw[0] - k->bw[2];
+            float ox = k->scroll_x, oy = k->scroll_y;
+            if (horiz) {
+                float mx = l_max(0, k->sw - vw);
+                float nx = l_max(0, l_min(mx, val));
+                if (nx == ox)
+                    return false;
+                k->scroll_x = nx;
+            } else {
+                float my = l_max(0, k->sh - vh);
+                float ny = l_max(0, l_min(my, val));
+                if (ny == oy)
+                    return false;
+                k->scroll_y = ny;
+            }
+            l_snap(L, k, ox, oy, true);
+            L->need_paint = true;
+            if (scrolled && b->node && au_is_element(b->node))
+                *scrolled = au_as_element(b->node);
+            return true;
+        }
+        if (b->first && b->kind != LK_TEXT)
+            b = b->first;
+        else {
+            while (b && !b->next)
+                b = b->parent;
+            if (b)
+                b = b->next;
+        }
+    }
+    return false;
+}

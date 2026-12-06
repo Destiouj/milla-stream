@@ -28,10 +28,22 @@
 #include "page/page.h" /* AuDocViewStats, for Page Timings */
 #include "browser/scene.h"
 #include "clock_mac.h"
+#include "layout/layout.h"
 #include "qt_mac.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#define MAX_INNER_SCROLL 8
+
+typedef struct InnerScroll {
+    ControlHandle ctl;
+    uintptr_t id;
+    AuIRect rect;
+    bool horiz;
+    int page;
+    bool visible;
+} InnerScroll;
 
 struct BrowserWin {
     MacWin base;
@@ -39,6 +51,8 @@ struct BrowserWin {
     GWorldPtr gw;
     AuSurface *surf;
     ControlHandle vscroll, hscroll;
+    InnerScroll inners[MAX_INNER_SCROLL];
+    int ninners;
     TEHandle te;
     MacQtPlayer *qt;
     bool field_focus;
@@ -161,10 +175,17 @@ static void blit(BrowserWin *b, AuIRect r)
     Rect q = qd_rect(r);
     AuIRect qtr = b->qt ? mac_qt_visible_rect(b->qt) : (AuIRect){0, 0, 0, 0};
     bool has_qt = !au_irect_empty(qtr) && touches(r, qtr);
+    bool has_inner = false;
+    for (int i = 0; i < b->ninners; i++) {
+        if (b->inners[i].visible && touches(r, b->inners[i].rect)) {
+            has_inner = true;
+            break;
+        }
+    }
     RgnHandle mask = NULL;
     /* A mask only when r reaches the native parts (most copies are page
      * strips, which do not). */
-    if (touches(r, l->vscroll) || touches(r, l->grow) || touches(r, l->hscroll) || has_qt) {
+    if (touches(r, l->vscroll) || touches(r, l->grow) || touches(r, l->hscroll) || has_qt || has_inner) {
         RgnHandle cut = NewRgn();
         mask = NewRgn();
         if (!mask || !cut)
@@ -185,6 +206,13 @@ static void blit(BrowserWin *b, AuIRect r)
             Rect qr = qd_rect(qtr);
             RectRgn(cut, &qr);
             DiffRgn(mask, cut, mask);
+        }
+        for (int i = 0; i < b->ninners; i++) {
+            if (b->inners[i].visible && touches(r, b->inners[i].rect)) {
+                Rect ir = qd_rect(b->inners[i].rect);
+                RectRgn(cut, &ir);
+                DiffRgn(mask, cut, mask);
+            }
         }
         DisposeRgn(cut);
     }
@@ -246,6 +274,8 @@ static void paint_pending(BrowserWin *b, AuPresentRound *r)
     au_canvas_free(c);
 }
 
+static void sync_inner_scrolls(BrowserWin *b);
+
 static void flush(BrowserWin *b)
 {
     if (!au_present_pending(&b->pres) || !b->surf)
@@ -253,6 +283,7 @@ static void flush(BrowserWin *b)
     uint32_t t0 = au_mac_clock_us();
     AuPresentRound r;
     paint_pending(b, &r);
+    sync_inner_scrolls(b);
     uint32_t t1 = au_mac_clock_us();
     if (r.shifted)
         scroll_screen(b, r.area, r.dx, r.dy);
@@ -494,6 +525,100 @@ static void place_controls(BrowserWin *b)
     place_field(b);
 }
 
+static bool live_scroll_bars(void);
+
+static void sync_inner_scrolls(BrowserWin *b)
+{
+    if (!b || !b->bw)
+        return;
+    AuLayoutScrollBar bars[MAX_INNER_SCROLL];
+    int n = au_bw_scrollbars(b->bw, bars, MAX_INNER_SCROLL);
+    GrafPtr saved;
+    GetPort(&saved);
+    SetPort((GrafPtr)b->base.win);
+
+    short sbproc = live_scroll_bars() ? kLiveScrollBarProc : scrollBarProc;
+    for (int i = 0; i < n; i++) {
+        InnerScroll *s = &b->inners[i];
+        if (!s->ctl) {
+            Rect sr = qd_rect(bars[i].rect);
+            s->ctl = NewControl(b->base.win, &sr, (ConstStr255Param) "\p", false, 0, 0, 0, sbproc, 0);
+            if (!s->ctl)
+                continue;
+            s->rect = (AuIRect){0, 0, 0, 0};
+            s->visible = false;
+        }
+        bool moved = !s->visible || s->rect.x0 != bars[i].rect.x0 || s->rect.y0 != bars[i].rect.y0 ||
+                     s->rect.x1 != bars[i].rect.x1 || s->rect.y1 != bars[i].rect.y1;
+        s->id = bars[i].id;
+        s->rect = bars[i].rect;
+        s->horiz = bars[i].horiz;
+        s->page = bars[i].page;
+
+        int mx = bars[i].max > 32767 ? 32767 : bars[i].max;
+        int val = bars[i].value > 32767 ? 32767 : bars[i].value;
+        if (moved) {
+            HideControl(s->ctl);
+            MoveControl(s->ctl, (short)s->rect.x0, (short)s->rect.y0);
+            SizeControl(s->ctl, (short)(s->rect.x1 - s->rect.x0), (short)(s->rect.y1 - s->rect.y0));
+        }
+        if (GetControlMaximum(s->ctl) != mx)
+            SetControlMaximum(s->ctl, (short)mx);
+        if (GetControlValue(s->ctl) != val)
+            SetControlValue(s->ctl, (short)val);
+        if (!s->visible || moved) {
+            ShowControl(s->ctl);
+            s->visible = true;
+        }
+    }
+    for (int i = n; i < b->ninners; i++) {
+        if (b->inners[i].ctl && b->inners[i].visible) {
+            HideControl(b->inners[i].ctl);
+            b->inners[i].visible = false;
+        }
+    }
+    if (n > b->ninners)
+        b->ninners = n;
+    SetPort(saved);
+}
+
+static int find_inner_scroll(const BrowserWin *b, ControlHandle c)
+{
+    for (int i = 0; i < b->ninners; i++)
+        if (b->inners[i].visible && b->inners[i].ctl == c)
+            return i;
+    return -1;
+}
+
+static pascal void inner_scroll_action(ControlHandle c, short part)
+{
+    BrowserWin *b = g_tracking;
+    if (!b)
+        return;
+    int idx = find_inner_scroll(b, c);
+    if (idx < 0)
+        return;
+    const InnerScroll *s = &b->inners[idx];
+    int page = s->page > 40 ? s->page - 24 : 20;
+    int cur = GetControlValue(c);
+    int mx = GetControlMaximum(c);
+    int nv = cur;
+    switch (part) {
+    case inUpButton: nv = cur - 16; break;
+    case inDownButton: nv = cur + 16; break;
+    case inPageUp: nv = cur - page; break;
+    case inPageDown: nv = cur + page; break;
+    case inThumb: nv = cur; break;
+    default: return;
+    }
+    if (nv < 0) nv = 0;
+    if (nv > mx) nv = mx;
+    if (nv != cur)
+        SetControlValue(c, (short)nv);
+    if (au_bw_scroll_container(b->bw, s->id, s->horiz, nv))
+        flush(b);
+}
+
 static void update_scroll(BrowserWin *b)
 {
     int mx, my;
@@ -518,6 +643,7 @@ static void update_scroll(BrowserWin *b)
         SetControlMaximum(b->hscroll, (short)mx);
     if (GetControlValue(b->hscroll) != x)
         SetControlValue(b->hscroll, (short)x);
+    sync_inner_scrolls(b);
 }
 
 static pascal void scroll_action(ControlHandle c, short part)
@@ -935,6 +1061,9 @@ static void bw_activate(MacWin *mw, bool on)
     SetPort((GrafPtr)mw->win);
     HiliteControl(b->vscroll, on ? 0 : 255);
     HiliteControl(b->hscroll, on ? 0 : 255);
+    for (int i = 0; i < b->ninners; i++)
+        if (b->inners[i].visible && b->inners[i].ctl)
+            HiliteControl(b->inners[i].ctl, on ? 0 : 255);
     if (b->field_focus) {
         if (on)
             TEActivate(b->te);
@@ -1181,6 +1310,26 @@ static void bw_click(MacWin *mw, EventRecord *ev)
     if (b->field_focus && h.part == AU_HIT_PAGE) {
         field_revert(b);
         focus_field(b, false);
+    }
+    if (h.part == AU_HIT_PAGE) {
+        ControlHandle ic;
+        short ipart = FindControl(pt, mw->win, &ic);
+        int idx = ic ? find_inner_scroll(b, ic) : -1;
+        if (idx >= 0 && ipart) {
+            g_tracking = b;
+            static ControlActionUPP inner_act;
+            if (!inner_act)
+                inner_act = NewControlActionUPP(inner_scroll_action);
+            if (ipart == inThumb) {
+                TrackControl(ic, pt, live_scroll_bars() ? inner_act : NULL);
+                au_bw_scroll_container(b->bw, b->inners[idx].id, b->inners[idx].horiz, GetControlValue(ic));
+            } else {
+                TrackControl(ic, pt, inner_act);
+            }
+            g_tracking = NULL;
+            flush(b);
+            return;
+        }
     }
     if (h.part == AU_HIT_PAGE && b->qt && mac_qt_event(b->qt, ev))
         return;
