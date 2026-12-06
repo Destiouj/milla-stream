@@ -77,10 +77,6 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
     D_ACTION(DEFAULT_BROWSER, GENERAL, "Make Milla the Default Browser", AU_PREF_STATUS),
     D_CHECK_CAP(CHECK_UPDATES, GENERAL, "updates.check_on_startup", "Updates:", "Check for updates on startup",
                 check_updates),
-    D_CHECK_CAP(LIGHT_MODE, GENERAL, "general.light_mode", "Performance:",
-                "Light mode (faster engine, less CSS and effects)", light_mode),
-    D_NOTE(LIGHT_MODE_NOTE, GENERAL,
-           "Defers lazy images, skips web fonts, shadows, animations and extra CSS, and speeds up DOM/JS."),
     /* Fonts */
     D_FONT(FONT_SERIF, "fonts.serif", "Serif:", font_serif),
     D_FONT(FONT_SANS, "fonts.sans_serif", "Sans-serif:", font_sans),
@@ -167,10 +163,23 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
      NULL, 0, 0, AU_PREF_NONE, 0, AU_PREF_STATUS, AU_PREF_STORE_STR, OFF(block_custom)},
     D_TEXT(BLOCK_ALLOW, BLOCKING, "blocking.allow", "Always allow:", block_allow),
     D_TEXT(BLOCK_DENY, BLOCKING, "blocking.block", "Always block:", block_deny),
+    /* Performance */
+    D_CHECK(LIGHT_MODE, PERFORMANCE, "general.light_mode",
+            "Light mode (faster DOM/JS engine, lazy images, no web fonts)", light_mode),
+    D_NOTE(LIGHT_MODE_NOTE, PERFORMANCE,
+           "Speeds up DOM queries, observers and restyles; defers lazy images and off-screen frames; skips web fonts, preloads, @import CSS, blurred shadows, masks and animations."),
+    D_CHECK(FLAT_RENDER, PERFORMANCE, "perf.flat_render",
+            "Fast flat rendering (ignore looks: no rounded corners or effects)", flat_render),
+    D_NOTE(FLAT_RENDER_NOTE, PERFORMANCE,
+           "Keeps page layout intact but draws flat rectangles with no border-radius, shadows, gradients, background images, clip-paths, opacity layers or bilinear image smoothing."),
+    D_CHECK(NO_AUTHOR_CSS, PERFORMANCE, "perf.no_author_css",
+            "Minimal CSS (skip page stylesheets, plain HTML - fastest)", no_author_css),
+    D_NOTE(NO_AUTHOR_CSS_NOTE, PERFORMANCE,
+           "Skips downloading and applying external and inline page stylesheets (<link> and <style>). Pages look plain but heavy sites load and scroll fastest."),
 };
 
 static const char *const section_titles[AU_PREF_SECTION_COUNT] = {
-    "General", "Fonts", "Content", "Privacy and Security", "Network", "Downloads", "Blocking"};
+    "General", "Fonts", "Content", "Privacy and Security", "Network", "Downloads", "Blocking", "Performance"};
 
 const AuPrefDesc *au_pref_desc(AuPrefId id)
 {

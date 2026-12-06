@@ -512,8 +512,12 @@ void l_transform_offset(const LBlock *b, float *dx, float *dy)
 
 /* ---- Borders and backgrounds ---- */
 
-static void box_radii(const LBlock *b, AuRadii *r, float w, float h)
+static void box_radii(const PCtx *P, const LBlock *b, AuRadii *r, float w, float h)
 {
+    if (P->L->flat_render) {
+        memset(r, 0, sizeof *r);
+        return;
+    }
     const AuStyleSurround *s = b->b.style->surr;
     for (int i = 0; i < 4; i++) {
         r->rx[i] = l_max(0, l_len(&s->radius[i][0], w));
@@ -1144,7 +1148,7 @@ static void draw_bg_layer(PCtx *P, const AuStyle *s, const AuBgLayer *ly, AuRect
                 continue;
             }
             au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, (AuRect){x, y, tw, th},
-                          AU_FILTER_BILINEAR, 1);
+                          P->L->flat_render ? AU_FILTER_NEAREST : AU_FILTER_BILINEAR, 1);
         }
     au_canvas_clip_pop(P->c);
 }
@@ -1225,14 +1229,14 @@ static void paint_background(PCtx *P, const AuStyle *s, const LBlock *b, AuRect 
     (void)is_root_canvas;
     size_t nl = au_style_bg_layer_count(s);
     AuRadii radii;
-    box_radii(b, &radii, border_box.w, border_box.h);
+    box_radii(P, b, &radii, border_box.w, border_box.h);
     bool rounded = !au_radii_zero(&radii);
     uint32_t bgc = pc(s, s->bg->background_color);
     AuBgLayer last;
     au_style_bg_layer(s, nl - 1, &last);
-    if (bg_clip_text(s))
+    if (!P->L->flat_render && bg_clip_text(s))
         P->clip_text = true;
-    if ((bgc >> 24) && last.clip != AU_K_text) {
+    if ((bgc >> 24) && (P->L->flat_render || last.clip != AU_K_text)) {
         AuRect r = box_area_of(b, border_box, last.clip);
         if (rounded) {
             AuRadii rr = radii;
@@ -1246,6 +1250,8 @@ static void paint_background(PCtx *P, const AuStyle *s, const LBlock *b, AuRect 
             au_fill_rect(P->c, snap_device(P->c, r), bgc);
         }
     }
+    if (P->L->flat_render)
+        return;
     for (size_t i = nl; i-- > 0;) {
         AuBgLayer ly;
         au_style_bg_layer(s, i, &ly);
@@ -1267,7 +1273,7 @@ static void paint_background(PCtx *P, const AuStyle *s, const LBlock *b, AuRect 
 static void paint_shadows(PCtx *P, const AuStyle *s, AuRect box, const AuRadii *radii, bool inset)
 {
     const AuCssBlob *bs = s->rare->box_shadow;
-    if (!bs)
+    if (!bs || P->L->flat_render)
         return;
     uint32_t n;
     const AuCssValue *it = l_items(&bs->value, &n);
@@ -1555,7 +1561,7 @@ static void paint_decor_box(PCtx *P, LBlock *b, float ox, float oy)
         box.h = l_max(0, box.h - lt);
     }
     AuRadii radii;
-    box_radii(b, &radii, box.w, box.h);
+    box_radii(P, b, &radii, box.w, box.h);
     bool rounded = !au_radii_zero(&radii);
     paint_shadows(P, s, box, rounded ? &radii : NULL, false);
     if (control_native(b)) {
@@ -1944,9 +1950,9 @@ static void paint_svg(PCtx *P, LBlock *b, AuRect cb)
 /* The content-box radii that clip a replaced element's content (CSS
  * Backgrounds 3, 5.3: the border radii less the border and padding),
  * if any corner stays rounded. */
-static bool content_radii(const LBlock *b, AuRadii *out)
+static bool content_radii(const PCtx *P, const LBlock *b, AuRadii *out)
 {
-    box_radii(b, out, b->w, b->h);
+    box_radii(P, b, out, b->w, b->h);
     if (au_radii_zero(out))
         return false;
     float in[4];
@@ -1977,8 +1983,9 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
             if (P->L->env.canvas(P->L->env.ctx, au_as_element(b->b.node), &px) == 0 && px && px->width > 0 &&
                 px->height > 0)
                 au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, cb,
-                              s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED ? AU_FILTER_NEAREST
-                                                                                     : AU_FILTER_BILINEAR,
+                              P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                                  ? AU_FILTER_NEAREST
+                                  : AU_FILTER_BILINEAR,
                               1);
         }
         break;
@@ -2038,15 +2045,16 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
                 P->L->env.image_use(P->L->env.ctx, r->url, au_f2px(ceilf(ob.w)), au_f2px(ceilf(ob.h)));
             const AuSurface *px = r->pixels;
             AuRadii rr;
-            bool round = content_radii(b, &rr);
+            bool round = content_radii(P, b, &rr);
             if (crop)
                 au_canvas_clip_push(P->c, cb);
             if (round)
                 au_canvas_group_begin(P->c, cb);
             if (ob.w > 0 && ob.h > 0)
                 au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, ob,
-                              s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED ? AU_FILTER_NEAREST
-                                                                                     : AU_FILTER_BILINEAR,
+                              P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                                  ? AU_FILTER_NEAREST
+                                  : AU_FILTER_BILINEAR,
                               1);
             if (round) {
                 AuPath path;
@@ -2351,7 +2359,7 @@ static void paint_text_frag(PCtx *P, LBlock *root, LFrag *f, float ox, float oy)
     if (P->L->sel.on)
         l_select_paint_frag(P->L, P->c, f, font, x, oy + f->y);
     /* Shadows first. */
-    if (s->inhr->text_shadow && !P->L->light_mode) {
+    if (s->inhr->text_shadow && !P->L->light_mode && !P->L->flat_render) {
         uint32_t n;
         const AuCssValue *it = l_items(&s->inhr->text_shadow->value, &n);
         if (s->inhr->text_shadow->value.type != AU_CSSV_COMMA_LIST) {
@@ -2499,10 +2507,10 @@ static void paint_lines(PCtx *P, LBlock *b, float ox, float oy, LBox *owner)
 static void paint_flow(PCtx *P, LBlock *b, float ox, float oy, int phase);
 
 /* The padding-box radii of b's overflow clip, if any corner is rounded. */
-static bool clip_radii(const LBlock *b, AuRadii *out)
+static bool clip_radii(const PCtx *P, const LBlock *b, AuRadii *out)
 {
     AuRadii r;
-    box_radii(b, &r, b->w, b->h);
+    box_radii(P, b, &r, b->w, b->h);
     if (au_radii_zero(&r))
         return false;
     inset_radii(&r, b->bw);
@@ -2548,7 +2556,7 @@ static bool push_clip(PCtx *P, LBlock *b, float ox, float oy, float *cx, float *
     au_canvas_clip_push(P->c, r);
     /* A rounded padding box clips through a group masked at pop_clip. */
     if (shaped && s->overflow_x != AU_OVERFLOW_VISIBLE && s->overflow_y != AU_OVERFLOW_VISIBLE &&
-        clip_radii(b, NULL))
+        clip_radii(P, b, NULL))
         au_canvas_group_begin(P->c, r);
     *cx = ox - b->scroll_x;
     *cy = oy - b->scroll_y;
@@ -2563,7 +2571,7 @@ static void pop_clip(PCtx *P, LBlock *b, float ox, float oy, bool clipped)
     const AuStyleBox *s = b->b.style->box;
     AuRadii rr;
     if (s->overflow_x != AU_OVERFLOW_VISIBLE && s->overflow_y != AU_OVERFLOW_VISIBLE &&
-        clip_radii(b, &rr)) {
+        clip_radii(P, b, &rr)) {
         AuPath p;
         au_path_init(&p);
         au_path_rounded_rect(&p, box_area(b, ox, oy, AU_K_padding_box), &rr, false);
@@ -3046,13 +3054,13 @@ typedef struct LayerClips {
  * square or the ink stays clear of the rounded corners: inside the band
  * between the top and bottom corners, or between the left and right
  * ones. */
-static bool layer_clip_radii(const LBlock *k, float x, float y, AuRect ink, AuRadii *out)
+static bool layer_clip_radii(const PCtx *P, const LBlock *k, float x, float y, AuRect ink, AuRadii *out)
 {
     const AuStyleBox *s = k->b.style->box;
     if (s->overflow_x == AU_OVERFLOW_VISIBLE || s->overflow_y == AU_OVERFLOW_VISIBLE)
         return false;
     AuRadii r;
-    box_radii(k, &r, k->w, k->h);
+    box_radii(P, k, &r, k->w, k->h);
     if (au_radii_zero(&r))
         return false;
     inset_radii(&r, k->bw);
@@ -3122,10 +3130,10 @@ static void layer_origin(PCtx *P, LBox *sc, float sx, float sy, LBox *b, float *
                 if (pass == 1) {
                     AuRadii rr;
                     push_clip(P, k, x, y, &cx, &cy, false);
-                    if (lc->nshaped < LAYER_SHAPED_MAX && (!have_ink || layer_clip_radii(k, x, y, ink, &rr))) {
+                    if (lc->nshaped < LAYER_SHAPED_MAX && (!have_ink || layer_clip_radii(P, k, x, y, ink, &rr))) {
                         AuRadii any;
                         AuRect all = {x - 1, y - 1, k->w + 2, k->h + 2};
-                        if (layer_clip_radii(k, x, y, all, &any)) {
+                        if (layer_clip_radii(P, k, x, y, all, &any)) {
                             au_canvas_group_begin(P->c, box_area(k, x, y, AU_K_padding_box));
                             lc->shaped[lc->nshaped].k = k;
                             lc->shaped[lc->nshaped].x = x;
@@ -3177,7 +3185,7 @@ static void layer_clips_pop(PCtx *P, LayerClips *lc)
             float x = lc->shaped[lc->nshaped - 1].x, y = lc->shaped[lc->nshaped - 1].y;
             AuRadii rr;
             AuRect all = {x - 1, y - 1, k->w + 2, k->h + 2};
-            if (layer_clip_radii(k, x, y, all, &rr)) {
+            if (layer_clip_radii(P, k, x, y, all, &rr)) {
                 AuPath p;
                 au_path_init(&p);
                 au_path_rounded_rect(&p, box_area(k, x, y, AU_K_padding_box), &rr, false);
@@ -3538,7 +3546,7 @@ static bool paint_scaled_image(PCtx *P, LBlock *k, const AuMatrix *tm, float ox,
         if (k->bw[i] > 0)
             return false;
     AuRadii rr;
-    if (content_radii(k, &rr))
+    if (content_radii(P, k, &rr))
         return false;
     AuRect cb = box_area(k, ox, oy, AU_K_content_box);
     if (cb.w <= 0 || cb.h <= 0)
@@ -3548,7 +3556,9 @@ static bool paint_scaled_image(PCtx *P, LBlock *k, const AuMatrix *tm, float ox,
         P->L->env.image_use(P->L->env.ctx, r->url, au_f2px(ceilf(cb.w)), au_f2px(ceilf(cb.h)));
     const AuSurface *px = r->pixels;
     au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, dst,
-                  s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED ? AU_FILTER_NEAREST : AU_FILTER_BILINEAR,
+                  P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                      ? AU_FILTER_NEAREST
+                      : AU_FILTER_BILINEAR,
                   opacity);
     return true;
 }
@@ -3602,13 +3612,20 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
     float opacity = lb_anon(b) ? 1 : b->style->rare->opacity;
     if (k->anim && k->anim->s.opacity_set)
         opacity = k->anim->s.opacity;
+    if (P->L->flat_render) {
+        if (opacity <= 0.05f) {
+            P->depth--;
+            return;
+        }
+        opacity = 1;
+    }
     bool group = opacity < 1;
     if (group && opacity <= 0) {
         P->depth--;
         return;
     }
     AuPath cpath;
-    int clipped_path = clip_path_shape(k, ox, oy, &cpath);
+    int clipped_path = P->L->flat_render ? 0 : clip_path_shape(k, ox, oy, &cpath);
     if (clipped_path < 0) {
         P->depth--;
         return;
@@ -3647,7 +3664,7 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
     }
     if (group)
         au_canvas_group_begin(P->c, ovr);
-    bool masked = !P->L->light_mode && !lb_anon(b) && au_style_mask_layer_count(b->style) > 0;
+    bool masked = !P->L->light_mode && !P->L->flat_render && !lb_anon(b) && au_style_mask_layer_count(b->style) > 0;
     if (masked)
         au_canvas_group_begin(P->c, ovr);
     if (clipped_path)
@@ -3659,7 +3676,7 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
          * borders and shadows are painted here. */
         if (!lb_anon(b)) {
             AuRadii radii;
-            box_radii(k, &radii, k->w, k->h);
+            box_radii(P, k, &radii, k->w, k->h);
             const AuStyleSurround *sr = b->style->surr;
             uint32_t col[4];
             for (int i = 0; i < 4; i++)

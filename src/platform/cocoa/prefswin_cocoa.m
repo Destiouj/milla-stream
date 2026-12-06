@@ -64,6 +64,7 @@ static NSString *section_symbol(AuPrefSection s)
     case AU_PREF_SECTION_NETWORK: return @"network";
     case AU_PREF_SECTION_DOWNLOADS: return @"arrow.down.circle";
     case AU_PREF_SECTION_BLOCKING: return @"shield.lefthalf.filled";
+    case AU_PREF_SECTION_PERFORMANCE: return @"gauge.high";
     default: return @"gearshape";
     }
 }

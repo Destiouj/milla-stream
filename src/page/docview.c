@@ -107,6 +107,7 @@ static void new_layout(AuDocView *dv, AuFontSet *fonts)
         au_layout_set_transparent(dv->layout, true); /* a nested document shows its parent through */
     au_layout_set_dark(dv->layout, dv->dark);
     au_layout_set_light_mode(dv->layout, dv->light_mode);
+    au_layout_set_flat_render(dv->layout, dv->flat_render);
     if (dv->doc)
         au_layout_set_document(dv->layout, dv->doc);
     if (dv->resolver) {
@@ -954,7 +955,7 @@ static bool has_token(const char *list, const char *tok)
  * looked at once (AU_STATE_PRELOAD). */
 static void start_preload(AuDocView *dv, AuElement *el)
 {
-    if (dv->light_mode || (el->state & AU_STATE_PRELOAD))
+    if (dv->light_mode || dv->no_author_css || (el->state & AU_STATE_PRELOAD))
         return;
     const char *rel = attr(el, "rel");
     if (!rel || !has_token(rel, "preload") || !dv->script || !au_docscript_running(dv->script))
@@ -1125,7 +1126,7 @@ static void parse_sheet(AuDocView *dv, SheetSrc *s)
     AuCssSheet *sh =
         au_css_sheet_parse_shared(au_realloc(s->text, s->len + 1), s->len, AU_CSS_ORIGIN_AUTHOR, s->url, s->media);
     s->text = NULL; /* len stays: the size the sheet has (au_docview_memory_estimate) */
-    if (!dv->light_mode && dv->webfonts && au_css_sheet_font_face_count(sh)) {
+    if (!dv->light_mode && !dv->no_author_css && dv->webfonts && au_css_sheet_font_face_count(sh)) {
         AuBuf t;
         au_buf_init(&t);
         au_css_sheet_text_get(sh, &t);
@@ -1220,6 +1221,26 @@ DV_ENTRY_VOID(set_light_mode, (AuDocView *dv, bool on), (dv, on))
             dv->doc->light_mode = on;
         if (dv->layout)
             au_layout_set_light_mode(dv->layout, on);
+    }
+    au_frames_settings_changed(dv);
+}
+
+DV_ENTRY_VOID(set_flat_render, (AuDocView *dv, bool on), (dv, on))
+{
+    if (dv->flat_render != on) {
+        dv->flat_render = on;
+        if (dv->layout)
+            au_layout_set_flat_render(dv->layout, on);
+    }
+    au_frames_settings_changed(dv);
+}
+
+DV_ENTRY_VOID(set_no_author_css, (AuDocView *dv, bool on), (dv, on))
+{
+    if (dv->no_author_css != on) {
+        dv->no_author_css = on;
+        sheets_changed(dv, NULL);
+        dv->style_all = true;
     }
     au_frames_settings_changed(dv);
 }
@@ -1728,7 +1749,20 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
     s->src->blocking = dv->scan_from_parser && head && el->node.parent == &head->node;
     const char *media = attr(el, "media");
     s->src->media = media && *media ? dup(media) : NULL;
-    if (au_is_html_element(&el->node, AU_ATOM_style)) {
+    if (dv->no_author_css) {
+        if (au_is_html_element(&el->node, AU_ATOM_style)) {
+            s->src->url = dup(dv->base);
+            s->src->failed = true;
+        } else {
+            const char *href = attr(el, "href");
+            char *abs = href ? au_url_resolve_dup(dv->base, href) : NULL;
+            s->src->url = abs ? abs : dup(dv->base);
+            s->src->failed = true;
+            s->src->event = 1;
+            s->src->event_sent = true;
+            dv->link_events = true;
+        }
+    } else if (au_is_html_element(&el->node, AU_ATOM_style)) {
         AuBuf t;
         au_buf_init(&t);
         text_content(&el->node, &t);
@@ -2009,7 +2043,7 @@ static void rebuild_resolver(AuDocView *dv)
             dv->user_sheet = au_css_sheet_parse(dv->user_css, strlen(dv->user_css), AU_CSS_ORIGIN_USER, dv->url, NULL);
         au_css_resolver_add_sheet(dv->resolver, dv->user_sheet);
     }
-    for (uint32_t i = 0; i < dv->nslots; i++) {
+    for (uint32_t i = 0; !dv->no_author_css && i < dv->nslots; i++) {
         SheetSrc *s = dv->slots[i].src;
         /* CSSOM: a disabled sheet is left out; a sheet whose rules script
          * changed is the one parsed from the text script wrote back */
@@ -2029,7 +2063,7 @@ static void rebuild_resolver(AuDocView *dv)
             continue;
         }
         dv->adopted[k++] = *a;
-        if (!au_node_is_connected(a->scope))
+        if (dv->no_author_css || !au_node_is_connected(a->scope))
             continue;
         for (uint32_t j = 0; j < a->n; j++) {
             ConstructedSheet *c = au_dv_constructed(dv, a->ids[j]);
@@ -2244,7 +2278,7 @@ static bool update_style(AuDocView *dv)
         dv->restyle_needed = false;
         dv->id_changed = false;
         changed = true;
-        if (!dv->light_mode && dv->webfonts)
+        if (!dv->light_mode && !dv->no_author_css && dv->webfonts)
             au_webfonts_scan(dv->webfonts, dv->doc, fetch_font, dv);
     } else if (dv->restyle_needed) {
         au_css_restyle(dv->resolver, dv->doc);
@@ -2257,7 +2291,7 @@ static bool update_style(AuDocView *dv)
         dv->id_changed = false;
         /* New text may need a web font not fetched yet (it returns at
          * once when every font is fetched or fetching). */
-        if (!dv->light_mode && dv->struct_changed && dv->webfonts)
+        if (!dv->light_mode && !dv->no_author_css && dv->struct_changed && dv->webfonts)
             au_webfonts_scan(dv->webfonts, dv->doc, fetch_font, dv);
     }
     dv->struct_changed = false;

@@ -65,10 +65,18 @@ typedef struct AuPrefs {
      * draws native chrome, the chrome; System follows the platform
      * (au_browser_set_system_dark). */
     AuColorScheme color_scheme;
+    /* Performance */
     /* Light mode: enables faster engine shortcuts, defers lazy images,
      * and skips web fonts, shadows, animations and extra CSS. Off by
      * default so standard mode matches the 0.11.50 engine. */
     bool light_mode;
+    /* Fast flat rendering: ignores visual polish (no rounded corners,
+     * shadows, gradients, background images, masks, clip-paths, opacity
+     * layers, or bilinear image smoothing) while keeping page layout. */
+    bool flat_render;
+    /* Minimal CSS: skips downloading and applying page stylesheets
+     * (<link> and <style>) for maximum speed on heavy sites. */
+    bool no_author_css;
 
     /* Fonts: family names and sizes in pixels */
     char *font_serif, *font_sans, *font_mono;

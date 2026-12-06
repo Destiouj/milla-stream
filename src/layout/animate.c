@@ -17,7 +17,7 @@ static void anim_drop(AuLayout *L, uint32_t i)
 bool l_anim_register(AuLayout *L, LBlock *k)
 {
     const LBox *b = &k->b;
-    if (L->light_mode || lb_anon(b) || !L->env.anim_sample || !au_css_animation_playing(b->style)) {
+    if (L->light_mode || L->flat_render || lb_anon(b) || !L->env.anim_sample || !au_css_animation_playing(b->style)) {
         if (k->anim) {
             for (uint32_t i = 0; i < L->nanims; i++)
                 if (L->anims[i] == k->anim) {

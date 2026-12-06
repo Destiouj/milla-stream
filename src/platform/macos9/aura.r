@@ -52,10 +52,11 @@ resource 'tab#' (128) {
 		0, "General";
 		0, "Fonts";
 		0, "Content";
-		0, "Privacy & Security";
+		0, "Privacy";
 		0, "Network";
 		0, "Downloads";
-		0, "Blocking"
+		0, "Blocking";
+		0, "Performance"
 	}
 };
 

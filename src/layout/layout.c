@@ -2246,6 +2246,16 @@ void au_layout_set_light_mode(AuLayout *L, bool on)
         L->need_build = true;
 }
 
+void au_layout_set_flat_render(AuLayout *L, bool on)
+{
+    if (!L || L->flat_render == on)
+        return;
+    L->flat_render = on;
+    L->need_restack = true;
+    L->need_paint = true;
+    L->dmg_all = true;
+}
+
 bool au_layout_update(AuLayout *L, float vw, float vh)
 {
     if (vw < 1)

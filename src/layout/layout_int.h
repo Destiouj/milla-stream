@@ -453,6 +453,8 @@ struct AuLayout {
     bool dark;
     /* Light mode: defers lazy images and skips heavy paint/animation effects. */
     bool light_mode;
+    /* Fast flat rendering: sharp rects, no shadows/gradients/smoothing. */
+    bool flat_render;
     /* Table measuring: gen counts layout passes of the document; measuring
      * is nonzero inside a cell's measuring layout, where nested tables may
      * answer from their measure cache; measure_hits counts those answers. */

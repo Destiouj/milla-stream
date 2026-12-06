@@ -294,6 +294,10 @@ bool au_docview_dark(const AuDocView *dv);
  * and skips web fonts, preloads, shadows, masks, animations and extra CSS. */
 void au_docview_set_light_mode(AuDocView *dv, bool on);
 bool au_docview_light_mode(const AuDocView *dv);
+/* Fast flat rendering: sharp rects, no shadows, gradients or smoothing. */
+void au_docview_set_flat_render(AuDocView *dv, bool on);
+/* Minimal CSS: skips external/inline author stylesheets for maximum speed. */
+void au_docview_set_no_author_css(AuDocView *dv, bool on);
 
 /* ---- Images ----
  * Images decode through src/image: sizes reach layout as soon as each

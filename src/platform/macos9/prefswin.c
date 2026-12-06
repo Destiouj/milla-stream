@@ -27,7 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { kW = 616, kH = 424 }; /* fits a 640 by 480 screen; seven tabs + General updater */
+enum { kW = 632, kH = 424 }; /* fits a 640 by 480 screen; eight tabs + General updater */
 enum { NPANES = AU_PREF_SECTION_COUNT };
 
 /* ---- Layout ----
@@ -68,8 +68,6 @@ static const Hint hints[] = {
     {AU_PREF_EXTERNAL_NEW_WINDOW,       L, 224, 130,  X, 225, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, H_TWO_LINES},
     {AU_PREF_DEFAULT_BROWSER,           0, 0, 0,      X, 256, 220, 0, 0, 0, 0, 0, X + 230, 259, R - X - 230, 0, 0},
     {AU_PREF_CHECK_UPDATES,             L, 288, 130,  X, 288, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_LIGHT_MODE,                L, 314, 130,  X, 314, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_LIGHT_MODE_NOTE,           0, 0, 0,      X, 336, R - X, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     {AU_PREF_FONT_SERIF,                L, 52, 130,   X,  52, 220, 0, 0, 0, 0, 0, 0, 0, 0, 152, 0},
     {AU_PREF_FONT_SANS,                 L, 84, 130,   X,  84, 220, 0, 0, 0, 0, 0, 0, 0, 0, 153, 0},
     {AU_PREF_FONT_MONO,                 L, 116, 130,  X, 116, 220, 0, 0, 0, 0, 0, 0, 0, 0, 154, 0},
@@ -127,6 +125,12 @@ static const Hint hints[] = {
      H_SMALL | H_STATUS_LIST},
     {AU_PREF_BLOCK_ALLOW,               L, 270, 110, 144, 270, R - 144, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     {AU_PREF_BLOCK_DENY,                L, 296, 110, 144, 296, R - 144, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE,                0, 0, 0,      L,  56, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE_NOTE,           0, 0, 0, L + 20,  78, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_FLAT_RENDER,               0, 0, 0,      L, 136, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_FLAT_RENDER_NOTE,          0, 0, 0, L + 20, 158, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_NO_AUTHOR_CSS,             0, 0, 0,      L, 216, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_NO_AUTHOR_CSS_NOTE,        0, 0, 0, L + 20, 238, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 };
 
 static const Hint *hint_of(AuPrefId id)

@@ -41,6 +41,8 @@ static const Key keys[] = {
     S("search.template", search_template),
     E("appearance.color_scheme", color_scheme, color_scheme_names),
     B("general.light_mode", light_mode),
+    B("perf.flat_render", flat_render),
+    B("perf.no_author_css", no_author_css),
     S("fonts.serif", font_serif),
     S("fonts.sans_serif", font_sans),
     S("fonts.monospace", font_mono),
@@ -136,6 +138,8 @@ void au_prefs_init(AuPrefs *p)
     p->tab_column_width = 170;
     p->color_scheme = AU_SCHEME_SYSTEM;
     p->light_mode = false;
+    p->flat_render = false;
+    p->no_author_css = false;
     au_prefs_set_str(&p->search_template, "https://html.duckduckgo.com/html/?q=%s");
     au_prefs_set_str(&p->font_serif, "Times New Roman");
     au_prefs_set_str(&p->font_sans, "Helvetica");

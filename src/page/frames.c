@@ -499,6 +499,8 @@ static AuDocView *frame_view(AuFrame *f)
         au_docview_set_font_prefs(c, &o->font_prefs);
     au_docview_set_dark(c, o->dark);
     au_docview_set_light_mode(c, o->light_mode);
+    au_docview_set_flat_render(c, o->flat_render);
+    au_docview_set_no_author_css(c, o->no_author_css);
     if (f->has_box && f->box.w >= 1 && f->box.h >= 1)
         au_docview_set_viewport(c, au_f2px(f->box.w), au_f2px(f->box.h));
     else
@@ -1962,5 +1964,7 @@ void au_frames_settings_changed(AuDocView *dv)
             au_docview_set_font_prefs(c, &dv->font_prefs);
         au_docview_set_dark(c, dv->dark);
         au_docview_set_light_mode(c, dv->light_mode);
+        au_docview_set_flat_render(c, dv->flat_render);
+        au_docview_set_no_author_css(c, dv->no_author_css);
     }
 }

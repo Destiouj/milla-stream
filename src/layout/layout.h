@@ -281,6 +281,9 @@ void au_layout_set_dark(AuLayout *L, bool dark);
 /* Light mode: defers loading="lazy" images and skips heavy visual effects
  * (blurred box shadows, text shadows, mask layers, CSS animations). */
 void au_layout_set_light_mode(AuLayout *L, bool on);
+/* Fast flat rendering: ignores rounded corners, shadows, gradients,
+ * background images, clip-paths, opacity layers and bilinear smoothing. */
+void au_layout_set_flat_render(AuLayout *L, bool on);
 
 /* ---- Form fields (controls.c) ----
  * Geometry of text fields (single-line inputs and textareas) for the

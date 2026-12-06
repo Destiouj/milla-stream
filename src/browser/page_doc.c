@@ -554,6 +554,8 @@ static void apply_font_prefs(AuPage *p)
     /* The colour scheme (prefers-color-scheme), from the browser. */
     au_docview_set_dark(p->dv, p->env.dark && p->env.dark(p->env.ctx));
     au_docview_set_light_mode(p->dv, pr && pr->light_mode);
+    au_docview_set_flat_render(p->dv, pr && pr->flat_render);
+    au_docview_set_no_author_css(p->dv, pr && pr->no_author_css);
 }
 
 /* ---- Image sizes ----
