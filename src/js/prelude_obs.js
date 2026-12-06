@@ -716,10 +716,10 @@ class IntersectionObserver {
 }
 tag(IntersectionObserver);
 defGlobal('IntersectionObserver', IntersectionObserver);
-function rectOf(el) {
+function rectOf(el, v) {
     const r = N.rect(el, true); /* where it is drawn: scrolled, transformed */
     if (!r) return null;
-    const v = N.viewport();
+    if (!v) v = N.viewport();
     return { x: r[0] - v[2], y: r[1] - v[3], w: r[2], h: r[3] };
 }
 function runIntersections() {
@@ -728,7 +728,7 @@ function runIntersections() {
     const now = N.now() - timeOriginNow;
     for (const io of ioList) {
         let root;
-        if (io._root && isElement(io._root)) root = rectOf(io._root);
+        if (io._root && isElement(io._root)) root = rectOf(io._root, v);
         else root = { x: 0, y: 0, w: v[0], h: v[1] };
         if (root) {
             const m = io._margin;
@@ -736,7 +736,7 @@ function runIntersections() {
             root = { x: root.x - mv(3, root.w), y: root.y - mv(0, root.h), w: root.w + mv(1, root.w) + mv(3, root.w), h: root.h + mv(0, root.h) + mv(2, root.h) };
         }
         for (const [el, st] of io._targets) {
-            const b = el.isConnected ? rectOf(el) : null;
+            const b = el.isConnected ? rectOf(el, v) : null;
             let isect = null, ratio = 0, intersecting = false;
             if (b && root && (!io._root || (isElement(io._root) && io._root.contains(el)) || N.is(io._root, 2))) {
                 const x1 = Math.max(b.x, root.x), y1 = Math.max(b.y, root.y);
@@ -795,7 +795,7 @@ class ResizeObserver {
     observe(el, opts) {
         if (!isElement(el)) throw new TypeError('observe: the target is not an Element');
         this._box = opts && opts.box || 'content-box';
-        this._targets.set(el, { w: -1, h: -1 });
+        this._targets.set(el, { w: -1, h: -1, bw: -1, bh: -1 });
         roList.add(this);
         scheduleObservation();
     }
@@ -804,12 +804,11 @@ class ResizeObserver {
 }
 tag(ResizeObserver);
 defGlobal('ResizeObserver', ResizeObserver);
-function boxesOf(el) {
-    const r = el.isConnected ? N.rect(el) : null;
-    if (!r) return null;
-    const pl = px(el, 'padding-left') + px(el, 'border-left-width'), pr = px(el, 'padding-right') + px(el, 'border-right-width');
-    const pt = px(el, 'padding-top') + px(el, 'border-top-width'), pb = px(el, 'padding-bottom') + px(el, 'border-bottom-width');
-    return { b: { w: r[2], h: r[3] }, c: { x: px(el, 'padding-left'), y: px(el, 'padding-top'), w: Math.max(0, r[2] - pl - pr), h: Math.max(0, r[3] - pt - pb) } };
+function boxesOfRect(el, r) {
+    const padL = px(el, 'padding-left'), padT = px(el, 'padding-top');
+    const pl = padL + px(el, 'border-left-width'), pr = px(el, 'padding-right') + px(el, 'border-right-width');
+    const pt = padT + px(el, 'border-top-width'), pb = px(el, 'padding-bottom') + px(el, 'border-bottom-width');
+    return { b: { w: r[2], h: r[3] }, c: { x: padL, y: padT, w: Math.max(0, r[2] - pl - pr), h: Math.max(0, r[3] - pt - pb) } };
 }
 function observeResizes() {
     /* Callbacks may resize again: a few rounds, then stop, as browsers
@@ -818,9 +817,26 @@ function observeResizes() {
         let any = false;
         for (const ro of roList) {
             const entries = [];
+            const isBorder = ro._box === 'border-box';
             for (const [el, last] of ro._targets) {
-                const bx = boxesOf(el) || { b: { w: 0, h: 0 }, c: { x: 0, y: 0, w: 0, h: 0 } };
-                const s = ro._box === 'border-box' ? bx.b : bx.c;
+                const r = el.isConnected ? N.rect(el) : null;
+                if (!r) {
+                    if (last.w === 0 && last.h === 0) continue;
+                    last.w = 0; last.h = 0; last.bw = 0; last.bh = 0;
+                    entries.push(new ResizeObserverEntry(el, { x: 0, y: 0, w: 0, h: 0 }, { w: 0, h: 0 }));
+                    continue;
+                }
+                const bw = r[2], bh = r[3];
+                /* Fast path: border-box unchanged -> skip all 8+ getComputedStyle calls. */
+                if (last.w >= 0 && bw === last.bw && bh === last.bh) continue;
+                last.bw = bw; last.bh = bh;
+                let bx;
+                if (isBorder) {
+                    bx = { b: { w: bw, h: bh }, c: { x: 0, y: 0, w: bw, h: bh } };
+                } else {
+                    bx = boxesOfRect(el, r);
+                }
+                const s = isBorder ? bx.b : bx.c;
                 if (s.w === last.w && s.h === last.h) continue;
                 last.w = s.w; last.h = s.h;
                 entries.push(new ResizeObserverEntry(el, bx.c, bx.b));
