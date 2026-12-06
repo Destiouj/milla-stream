@@ -3,9 +3,9 @@
 #
 #   ppc       the Mac OS 9 application and the self-extracting archive
 #             (build-ppc.yml), uploaded as artifacts
- #   release   creates a GitHub Release with Aura-VERSION.hqx and
- #             Aura-VERSION.sea.bin attached, signed with Ed25519
- #
+#   release   creates a GitHub Release with Aura-VERSION.hqx and
+#             Aura-VERSION.sea.bin attached
+#
 # Nothing here needs the guest disk images, QEMU or a secret. Actions are
 # pinned to a commit; the comment names the release.
 name: CI
@@ -64,16 +64,15 @@ jobs:
           if [ -n "$PREV_TAG" ]; then
             NOTES=$(printf "%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s" "$NOTES" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG")
           fi
-           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-             gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$HQX.sig" "$SEA.sig" "$APP.sig" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
-           else
-             gh release create "$TAG" "$HQX" "$SEA" "$APP" "$HQX.sig" "$SEA.sig" "$APP.sig" "$OPUS_HQX" "$OPUS_BIN" \
-               --repo "$GITHUB_REPOSITORY" \
-               --target "$SHA" \
-               --title "Milla ${VERSION} (${SHORT})" \
-               --notes "$NOTES"
-           fi
-
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$SHA" \
+              --title "Milla ${VERSION} (${SHORT})" \
+              --notes "$NOTES"
+          fi
 
   pages:
     name: Deploy HTTP Download Page
@@ -107,15 +106,11 @@ jobs:
           mkdir -p _site/files _site/files/old _site/files/app _site/setup _site/tmp-h264
           echo "os94ever.arph.org" > _site/CNAME
 
-           cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
-           cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
-           cp "artifacts/Milla-${VERSION}.app.bin" "_site/files/app/Milla-${VERSION}.app.bin"
-           cp "artifacts/Milla-${VERSION}.hqx.sig" "_site/files/Milla-${VERSION}.hqx.sig"
-           cp "artifacts/Milla-${VERSION}.sea.bin.sig" "_site/files/Milla-${VERSION}.sea.bin.sig"
-           cp "artifacts/Milla-${VERSION}.app.bin.sig" "_site/files/app/Milla-${VERSION}.app.bin.sig"
-           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
-           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
-
+          cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
+          cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
+          cp "artifacts/Milla-${VERSION}.app.bin" "_site/files/app/Milla-${VERSION}.app.bin"
+          cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
+          cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
 
           # H264 Classic 1.1 "Ocelot" (adds direct QuickTime 6 .mp4 importer) + AVCDecLib (unchanged from 1.0)
           curl -fsSL -o _site/setup/H264_Classic_1.1.image.hqx \

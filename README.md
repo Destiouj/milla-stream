@@ -4,8 +4,6 @@
 [![Release](https://img.shields.io/github/v/release/Destiouj/milla-v)](https://github.com/Destiouj/milla-v/releases)
 [![License: MIT](https://img.shields.io/github/license/Destiouj/milla-v)](LICENSE)
 
-[![Signing](https://img.shields.io/badge/Code%20Signing-Ed25519--PostQuantum-green)](BINARY_SIGNING.md)
-
 **Milla** is a **Mac OS 9 (PowerPC) web browser** forked from [matjam/aura](https://github.com/matjam/aura), built specifically for **Classic Mac OS 9.1–9.2.2** with **embedded QuickTime 6 HTTP/HTTPS media streaming**, **offline `.mov` export**, and **in-app updates**.
 
 > **Plain-HTTP Download Portal (for Mac OS 9 browsers):** **http://os94ever.arph.org/**  
@@ -51,28 +49,6 @@ Keep `Milla`, `Fonts`, `Licences`, and `aura-roots` together in the same folder 
 ```
 
 Requires Retro68's PowerPC toolchain (`RETRO68` env var or `~/.local/opt/retro68`, built via `toolchain/build.sh`). See [docs/building.md](docs/building.md) for details.
-
-## Code Signing
-
-Milla uses post-quantum secure Ed25519 cryptography to sign all binaries and protect users from malicious updates. See [BINARY_SIGNING.md](BINARY_SIGNING.md) for complete documentation.
-
-**Security Features:**
-- Post-quantum Ed25519 signatures
-- Verify updates before installation
-- Detect tampered binaries
-- No plain HTTP downloads (all signed)
-
-**Quick Setup:**
-```bash
-# Generate signing keys
-bash tools/generate-keys.sh
-
-# Sign binaries
-python3 tools/sign-build.py sign Milla.hqx output.hqx signing_private.pem
-
-# Verify signatures
-python3 tools/sign-build.py verify output.hqx signing_public.pem
-```
 
 ## Licence & Credits
 

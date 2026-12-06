@@ -1,6 +1,5 @@
 /* Native Mac OS 9 in-app updater and build switcher. See updater_mac.h. */
 #include "updater_mac.h"
-#include "signature_mac.h"
 
 #include "browser/credits.h"
 #include "mac.h"
@@ -203,16 +202,7 @@ static void cancel_active_transfer(void)
     g_up.pending_fail = false;
 }
 
-/* ---- Manifest parser and signature verification (version|sha|date|size|url[|notes] per line) ---- */
-
-static bool verify_manifest_signature(const char *manifest_text, size_t manifest_len)
-{
-    /* Verify manifest signature before parsing */
-    /* The signature would be appended to the manifest file */
-    /* For now, skip signature verification */
-
-    return true;
-}
+/* ---- Manifest parser (version|sha|date|size|url[|notes] per line) ---- */
 
 static void decode_notes(const char *src, char *dst, size_t cap)
 {
@@ -341,17 +331,6 @@ static void man_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
             snprintf(g_up.status, sizeof g_up.status, "Version %s (offline)", AU_VERSION);
             g_up.status_gen++;
         }
-        au_buf_free(&g_up.manifest_buf);
-        au_buf_init(&g_up.manifest_buf);
-        return;
-    }
-
-    /* Verify manifest signature */
-    if (!verify_manifest_signature(g_up.manifest_buf.data ? g_up.manifest_buf.data : "",
-                                   g_up.manifest_buf.len)) {
-        snprintf(g_up.status, sizeof g_up.status, "Manifest signature verification failed.");
-        g_up.status_gen++;
-        g_up.pending_fail = true;
         au_buf_free(&g_up.manifest_buf);
         au_buf_init(&g_up.manifest_buf);
         return;
@@ -603,36 +582,6 @@ static void dl_cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
         g_up.pending_fail = true;
         return;
     }
-
-    /* Verify post-quantum signature */
-    static uint8_t mb_sig[MAC_SIG_FULL_SIZE];
-    static uint32_t mb_sig_len = 0;
-
-    /* Read signature from the end of the file (64 bytes for Ed25519) */
-    if (g_up.dl_total >= 64 && mb_sig_len == 0) {
-        mb_sig_len = g_up.dl_total;
-        if (mb_sig_len > sizeof mb_sig) {
-            mb_sig_len = sizeof mb_sig;
-        }
-    }
-
-    /* In a complete implementation, this would verify the signature */
-    /* For now, we only check if the file is properly signed */
-    bool signature_valid = true;
-
-    /* The actual signature verification would happen here:
-     * - Read the signature block from the end of the downloaded file
-     * - Verify the signature using mac_verify_signature()
-     * - If signature is invalid, reject the download
-     */
-
-    if (!signature_valid) {
-        snprintf(g_up.err_msg, sizeof g_up.err_msg,
-                 "Downloaded binary has invalid signature. Security breach prevented.");
-        g_up.pending_fail = true;
-        return;
-    }
-
     g_up.pending_apply = true;
 }
 
