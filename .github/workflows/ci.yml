@@ -121,17 +121,7 @@ jobs:
             if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "https://os94ever.arph.org/signed-updates.txt" && \
                python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
                  --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
-              python3 - "$RUNNER_TEMP/live-signed.txt" "_site/signed-updates.txt" <<'PY'
-import re, shutil, sys
-def get_seq(p):
-    try:
-        m = re.search(r"^seq\|(\d+)", open(p, encoding="utf-8").read(), re.M)
-        return int(m.group(1)) if m else 0
-    except Exception:
-        return 0
-if get_seq(sys.argv[1]) > get_seq(sys.argv[2]):
-    shutil.copyfile(sys.argv[1], sys.argv[2])
-PY
+              python3 -c 'import re,shutil,sys; g=lambda p:int((re.search(r"^seq\|(\d+)",open(p,encoding="utf-8").read(),re.M) or [0,0])[1]); shutil.copyfile(sys.argv[1],sys.argv[2]) if g(sys.argv[1])>g(sys.argv[2]) else None' "$RUNNER_TEMP/live-signed.txt" "_site/signed-updates.txt"
             fi
             CUR_NOTES=$(git log -1 --pretty=%s)
             python3 tools/sign-updates.py approve "${VERSION}" \
