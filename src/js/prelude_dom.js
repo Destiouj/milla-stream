@@ -468,7 +468,7 @@ class DOMTokenList {
                 changed = true;
             }
         }
-        if (changed || !this._el.hasAttribute(this._attr))
+        if (!N.lightMode() || changed || !this._el.hasAttribute(this._attr))
             this._set(l);
     }
     remove(...tokens) {
@@ -476,7 +476,7 @@ class DOMTokenList {
         if (!this._el.hasAttribute(this._attr)) return;
         const l = this._get();
         const kept = l.filter((x) => !tokens.includes(x));
-        if (kept.length !== l.length)
+        if (!N.lightMode() || kept.length !== l.length)
             this._set(kept);
     }
     toggle(t, force) {
@@ -492,7 +492,7 @@ class DOMTokenList {
         const l = this._get();
         const i = l.indexOf(a);
         if (i < 0) return false;
-        if (a === b) return true;
+        if (N.lightMode() && a === b) return true;
         const out = [];
         for (const x of l) { const y = x === a ? b : x; if (!out.includes(y)) out.push(y); }
         this._set(out);
@@ -615,7 +615,7 @@ class CSSStyleDeclaration {
     removeProperty(p) {
         if (this._ro) throw domErr('Read only', 'NoModificationAllowedError');
         const old = this.getPropertyValue(p);
-        if (old !== '')
+        if (!N.lightMode() || old !== '')
             N.styleSet(this._el, str(p), '', undefined);
         return old;
     }
@@ -804,16 +804,20 @@ defProps(EP, {
     getClientRects() { const r = docRect(this); return r ? [viewportRect(this)] : []; },
     get clientWidth() {
         if (isRootish(this)) return N.viewport()[0];
-        const s = N.elScroll(this);
-        if (s) return Math.max(0, Math.round(s[4]));
+        if (N.lightMode()) {
+            const s = N.elScroll(this);
+            if (s) return Math.max(0, Math.round(s[4]));
+        }
         const r = docRect(this);
         if (!r || N.computed(this, 'display') === 'inline') return 0;
         return Math.max(0, Math.round(r[2] - px(this, 'border-left-width') - px(this, 'border-right-width')));
     },
     get clientHeight() {
         if (isRootish(this)) return N.viewport()[1];
-        const s = N.elScroll(this);
-        if (s) return Math.max(0, Math.round(s[5]));
+        if (N.lightMode()) {
+            const s = N.elScroll(this);
+            if (s) return Math.max(0, Math.round(s[5]));
+        }
         const r = docRect(this);
         if (!r || N.computed(this, 'display') === 'inline') return 0;
         return Math.max(0, Math.round(r[3] - px(this, 'border-top-width') - px(this, 'border-bottom-width')));
@@ -841,11 +845,11 @@ defProps(EP, {
         const nv = +v || 0;
         if (isRootish(this) || this === doc.body) {
             const vp = N.viewport();
-            if (vp[3] !== nv) N.scrollTo(vp[2], nv);
+            if (!N.lightMode() || vp[3] !== nv) N.scrollTo(vp[2], nv);
             return;
         }
         const s = N.elScroll(this);
-        if (s && s[1] !== nv) N.elScrollTo(this, s[0], nv);
+        if (s && (!N.lightMode() || s[1] !== nv)) N.elScrollTo(this, s[0], nv);
     },
     get scrollLeft() {
         if (isRootish(this) || this === doc.body) return N.viewport()[2];
@@ -856,11 +860,11 @@ defProps(EP, {
         const nv = +v || 0;
         if (isRootish(this) || this === doc.body) {
             const vp = N.viewport();
-            if (vp[2] !== nv) N.scrollTo(nv, vp[3]);
+            if (!N.lightMode() || vp[2] !== nv) N.scrollTo(nv, vp[3]);
             return;
         }
         const s = N.elScroll(this);
-        if (s && s[0] !== nv) N.elScrollTo(this, nv, s[1]);
+        if (s && (!N.lightMode() || s[0] !== nv)) N.elScrollTo(this, nv, s[1]);
     },
     /* Scrolls each scroll container the element is in, innermost first,
      * then the page (CSSOM View, "scroll an element into view"). MDN

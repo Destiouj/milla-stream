@@ -553,6 +553,7 @@ static void apply_font_prefs(AuPage *p)
     au_docview_set_image_depth(p->dv, bits);
     /* The colour scheme (prefers-color-scheme), from the browser. */
     au_docview_set_dark(p->dv, p->env.dark && p->env.dark(p->env.ctx));
+    au_docview_set_light_mode(p->dv, pr && pr->light_mode);
 }
 
 /* ---- Image sizes ----

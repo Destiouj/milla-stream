@@ -68,6 +68,8 @@ static const Hint hints[] = {
     {AU_PREF_EXTERNAL_NEW_WINDOW,       L, 224, 130,  X, 225, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, H_TWO_LINES},
     {AU_PREF_DEFAULT_BROWSER,           0, 0, 0,      X, 256, 220, 0, 0, 0, 0, 0, X + 230, 259, R - X - 230, 0, 0},
     {AU_PREF_CHECK_UPDATES,             L, 288, 130,  X, 288, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE,                L, 314, 130,  X, 314, R - X, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE_NOTE,           0, 0, 0,      X, 336, R - X, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     {AU_PREF_FONT_SERIF,                L, 52, 130,   X,  52, 220, 0, 0, 0, 0, 0, 0, 0, 0, 152, 0},
     {AU_PREF_FONT_SANS,                 L, 84, 130,   X,  84, 220, 0, 0, 0, 0, 0, 0, 0, 0, 153, 0},
     {AU_PREF_FONT_MONO,                 L, 116, 130,  X, 116, 220, 0, 0, 0, 0, 0, 0, 0, 0, 154, 0},

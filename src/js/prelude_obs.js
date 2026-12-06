@@ -827,11 +827,11 @@ function observeResizes() {
                     continue;
                 }
                 const bw = r[2], bh = r[3];
-                /* Fast path: border-box unchanged -> skip all 8+ getComputedStyle calls. */
-                if (last.w >= 0 && bw === last.bw && bh === last.bh) continue;
+                /* Fast path (Light mode): border-box unchanged -> skip all 8+ getComputedStyle calls. */
+                if (N.lightMode() && last.w >= 0 && bw === last.bw && bh === last.bh) continue;
                 last.bw = bw; last.bh = bh;
                 let bx;
-                if (isBorder) {
+                if (N.lightMode() && isBorder) {
                     bx = { b: { w: bw, h: bh }, c: { x: 0, y: 0, w: bw, h: bh } };
                 } else {
                     bx = boxesOfRect(el, r);

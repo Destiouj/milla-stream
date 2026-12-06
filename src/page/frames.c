@@ -498,6 +498,7 @@ static AuDocView *frame_view(AuFrame *f)
     if (o->has_font_prefs)
         au_docview_set_font_prefs(c, &o->font_prefs);
     au_docview_set_dark(c, o->dark);
+    au_docview_set_light_mode(c, o->light_mode);
     if (f->has_box && f->box.w >= 1 && f->box.h >= 1)
         au_docview_set_viewport(c, au_f2px(f->box.w), au_f2px(f->box.h));
     else
@@ -750,7 +751,7 @@ static void frame_load(AuFrame *f, bool lazy_ok, const char *srcdoc, const char 
         return;
     }
     const char *loading = f->kind == FK_IFRAME ? attr(el, "loading") : NULL;
-    if (lazy_ok && ieq(loading, "lazy") && !near_viewport(f)) {
+    if (lazy_ok && (ieq(loading, "lazy") || (o->light_mode && f->kind == FK_IFRAME)) && !near_viewport(f)) {
         au_free(f->url);
         f->url = dup(abs);
         set_state(f, FS_LAZY);
@@ -1960,5 +1961,6 @@ void au_frames_settings_changed(AuDocView *dv)
         if (dv->has_font_prefs)
             au_docview_set_font_prefs(c, &dv->font_prefs);
         au_docview_set_dark(c, dv->dark);
+        au_docview_set_light_mode(c, dv->light_mode);
     }
 }

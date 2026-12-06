@@ -1422,7 +1422,13 @@ AuElement *au_css_query_selector(const AuCssSelectorList *l, AuNode *root)
 {
     if (!l || !root)
         return NULL;
-    bool quirks = root->doc && root->doc->quirks == AU_QUIRKS_FULL;
+    if (!root->doc || !root->doc->light_mode) {
+        for (AuNode *n = root->first_child ? root->first_child : NULL; n; n = au_node_next(n, root))
+            if (n->type == AU_NODE_ELEMENT && au_css_selector_matches_scoped(l, (AuElement *)n, root))
+                return (AuElement *)n;
+        return NULL;
+    }
+    bool quirks = root->doc->quirks == AU_QUIRKS_FULL;
     QueryPlan p = make_query_plan(l, root, quirks);
     if (!p.walk_root)
         return NULL;
@@ -1456,7 +1462,21 @@ uint32_t au_css_query_selector_all(const AuCssSelectorList *l, AuNode *root, AuN
     *out = NULL;
     if (!l || !root)
         return 0;
-    bool quirks = root->doc && root->doc->quirks == AU_QUIRKS_FULL;
+    if (!root->doc || !root->doc->light_mode) {
+        AuNode **found = NULL;
+        uint32_t nf = 0, cap = 0;
+        for (AuNode *c = root->first_child; c; c = au_node_next(c, root))
+            if (c->type == AU_NODE_ELEMENT && au_css_selector_matches_scoped(l, (AuElement *)c, root)) {
+                if (nf == cap) {
+                    cap = cap ? cap * 2 : 16;
+                    found = au_realloc(found, cap * sizeof *found);
+                }
+                found[nf++] = c;
+            }
+        *out = found;
+        return nf;
+    }
+    bool quirks = root->doc->quirks == AU_QUIRKS_FULL;
     QueryPlan p = make_query_plan(l, root, quirks);
     if (!p.walk_root)
         return 0;

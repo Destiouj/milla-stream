@@ -210,15 +210,10 @@ void au_blur_mask(uint8_t *m, int w, int h, float sigma)
 {
     if (!(sigma > 0.25f) || w <= 0 || h <= 0)
         return;
-#if defined(AU_UA_KIND) && AU_UA_KIND == 0
-    const int npasses = 2;
-    float d = sqrtf(6.0f * sigma * sigma + 1.0f);
-#else
     const int npasses = 3;
     /* Three boxes of width d approximate a Gaussian of variance
      * 3 * (d^2 - 1) / 12 = sigma^2. */
     float d = sqrtf(4.0f * sigma * sigma + 1.0f);
-#endif
     int r = au_f2px(floorf((d - 1.0f) / 2.0f + 0.5f));
     if (r < 1)
         r = 1;
@@ -363,10 +358,6 @@ void au_draw_box_shadow(AuCanvas *c, AuRect box, const AuRadii *radii, float dx,
         return;
     if (!(blur >= 0))
         blur = 0;
-#if defined(AU_UA_KIND) && AU_UA_KIND == 0
-    if (blur > 16.0f)
-        blur = 16.0f;
-#endif
     /* The work area grows with the blur: a page must not size it. */
     if (blur > AU_SHADOW_MAX_BLUR)
         blur = AU_SHADOW_MAX_BLUR;

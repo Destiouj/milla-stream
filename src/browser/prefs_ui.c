@@ -77,6 +77,10 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
     D_ACTION(DEFAULT_BROWSER, GENERAL, "Make Milla the Default Browser", AU_PREF_STATUS),
     D_CHECK_CAP(CHECK_UPDATES, GENERAL, "updates.check_on_startup", "Updates:", "Check for updates on startup",
                 check_updates),
+    D_CHECK_CAP(LIGHT_MODE, GENERAL, "general.light_mode", "Performance:",
+                "Light mode (faster engine, less CSS and effects)", light_mode),
+    D_NOTE(LIGHT_MODE_NOTE, GENERAL,
+           "Defers lazy images, skips web fonts, shadows, animations and extra CSS, and speeds up DOM/JS."),
     /* Fonts */
     D_FONT(FONT_SERIF, "fonts.serif", "Serif:", font_serif),
     D_FONT(FONT_SANS, "fonts.sans_serif", "Sans-serif:", font_sans),

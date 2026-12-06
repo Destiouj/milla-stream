@@ -109,6 +109,7 @@ struct AuDocView {
     AuCssFontPrefs font_prefs; /* au_docview_set_font_prefs */
     bool has_font_prefs;
     bool dark; /* prefers-color-scheme: dark (au_docview_set_dark) */
+    bool light_mode; /* Light mode (au_docview_set_light_mode) */
     AuCssResolver *resolver;
     AuLayout *layout;
     SheetSlot *slots;

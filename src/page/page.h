@@ -290,6 +290,10 @@ void au_docview_set_font_prefs(AuDocView *dv, const AuCssFontPrefs *p);
  * chosen again, and matchMedia lists fire change. */
 void au_docview_set_dark(AuDocView *dv, bool dark);
 bool au_docview_dark(const AuDocView *dv);
+/* Light mode: enables faster engine shortcuts, defers lazy images/frames,
+ * and skips web fonts, preloads, shadows, masks, animations and extra CSS. */
+void au_docview_set_light_mode(AuDocView *dv, bool on);
+bool au_docview_light_mode(const AuDocView *dv);
 
 /* ---- Images ----
  * Images decode through src/image: sizes reach layout as soon as each

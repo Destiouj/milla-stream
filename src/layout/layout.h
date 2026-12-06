@@ -278,6 +278,9 @@ void au_layout_set_transparent(AuLayout *L, bool on);
  * <picture> sources and sizes attributes are matched against; a change
  * builds the tree again when a choice depended on one. */
 void au_layout_set_dark(AuLayout *L, bool dark);
+/* Light mode: defers loading="lazy" images and skips heavy visual effects
+ * (blurred box shadows, text shadows, mask layers, CSS animations). */
+void au_layout_set_light_mode(AuLayout *L, bool on);
 
 /* ---- Form fields (controls.c) ----
  * Geometry of text fields (single-line inputs and textareas) for the

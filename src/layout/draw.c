@@ -1285,6 +1285,8 @@ static void paint_shadows(PCtx *P, const AuStyle *s, AuRect box, const AuRadii *
         uint32_t col = pc(s, v[4].u.rgba);
         if (!(col >> 24))
             continue;
+        if (P->L->light_mode && v[2].u.num > 0.5f)
+            continue;
         au_draw_box_shadow(P->c, box, radii, v[0].u.num, v[1].u.num, v[2].u.num, v[3].u.num, col, inset);
     }
 }
@@ -2349,7 +2351,7 @@ static void paint_text_frag(PCtx *P, LBlock *root, LFrag *f, float ox, float oy)
     if (P->L->sel.on)
         l_select_paint_frag(P->L, P->c, f, font, x, oy + f->y);
     /* Shadows first. */
-    if (s->inhr->text_shadow) {
+    if (s->inhr->text_shadow && !P->L->light_mode) {
         uint32_t n;
         const AuCssValue *it = l_items(&s->inhr->text_shadow->value, &n);
         if (s->inhr->text_shadow->value.type != AU_CSSV_COMMA_LIST) {
@@ -3645,7 +3647,7 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
     }
     if (group)
         au_canvas_group_begin(P->c, ovr);
-    bool masked = !lb_anon(b) && au_style_mask_layer_count(b->style) > 0;
+    bool masked = !P->L->light_mode && !lb_anon(b) && au_style_mask_layer_count(b->style) > 0;
     if (masked)
         au_canvas_group_begin(P->c, ovr);
     if (clipped_path)

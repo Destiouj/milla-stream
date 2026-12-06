@@ -118,6 +118,8 @@ struct AuDocument {
     /* Lazy O(1) element-by-id lookup table, rebuilt when id_built_ver != id_ver. */
     struct AuIdSlot *id_map;
     uint32_t id_cap, id_ver, id_built_ver;
+    /* Light mode: enables O(1) ID map, pre-filtered selectors, and JS fast paths. */
+    bool light_mode;
 };
 #define AU_DOC_STYLE_NAMES 96
 

@@ -451,6 +451,8 @@ struct AuLayout {
     /* The colour scheme <source media> and sizes are matched against
      * (au_layout_set_dark). */
     bool dark;
+    /* Light mode: defers lazy images and skips heavy paint/animation effects. */
+    bool light_mode;
     /* Table measuring: gen counts layout passes of the document; measuring
      * is nonzero inside a cell's measuring layout, where nested tables may
      * answer from their measure cache; measure_hits counts those answers. */

@@ -106,6 +106,7 @@ static void new_layout(AuDocView *dv, AuFontSet *fonts)
     if (dv->parent)
         au_layout_set_transparent(dv->layout, true); /* a nested document shows its parent through */
     au_layout_set_dark(dv->layout, dv->dark);
+    au_layout_set_light_mode(dv->layout, dv->light_mode);
     if (dv->doc)
         au_layout_set_document(dv->layout, dv->doc);
     if (dv->resolver) {
@@ -614,6 +615,7 @@ DV_ENTRY_VOID(set_font_prefs, (AuDocView *dv, const AuCssFontPrefs *p), (dv, p))
 }
 
 bool au_docview_dark(const AuDocView *dv) { return dv->dark; }
+bool au_docview_light_mode(const AuDocView *dv) { return dv->light_mode; }
 
 /* ---- Requests ---- */
 
@@ -952,7 +954,7 @@ static bool has_token(const char *list, const char *tok)
  * looked at once (AU_STATE_PRELOAD). */
 static void start_preload(AuDocView *dv, AuElement *el)
 {
-    if (el->state & AU_STATE_PRELOAD)
+    if (dv->light_mode || (el->state & AU_STATE_PRELOAD))
         return;
     const char *rel = attr(el, "rel");
     if (!rel || !has_token(rel, "preload") || !dv->script || !au_docscript_running(dv->script))
@@ -1123,7 +1125,7 @@ static void parse_sheet(AuDocView *dv, SheetSrc *s)
     AuCssSheet *sh =
         au_css_sheet_parse_shared(au_realloc(s->text, s->len + 1), s->len, AU_CSS_ORIGIN_AUTHOR, s->url, s->media);
     s->text = NULL; /* len stays: the size the sheet has (au_docview_memory_estimate) */
-    if (dv->webfonts && au_css_sheet_font_face_count(sh)) {
+    if (!dv->light_mode && dv->webfonts && au_css_sheet_font_face_count(sh)) {
         AuBuf t;
         au_buf_init(&t);
         au_css_sheet_text_get(sh, &t);
@@ -1140,7 +1142,7 @@ static void parse_sheet(AuDocView *dv, SheetSrc *s)
         au_css_sheet_set_import(s->parent->sheet, s->index, sh);
     }
     s->sheet = sh;
-    size_t n = au_css_sheet_import_count(sh);
+    size_t n = dv->light_mode ? 0 : au_css_sheet_import_count(sh);
     if (n > 64)
         n = 64;
     if (s->depth + 1 >= SHEET_IMPORT_DEPTH)
@@ -1206,6 +1208,18 @@ DV_ENTRY_VOID(set_dark, (AuDocView *dv, bool dark), (dv, dark))
         undefer_sheets(dv); /* sheets for the scheme now in use */
         if (dv->script)
             au_docscript_media_changed(dv->script);
+    }
+    au_frames_settings_changed(dv);
+}
+
+DV_ENTRY_VOID(set_light_mode, (AuDocView *dv, bool on), (dv, on))
+{
+    if (dv->light_mode != on) {
+        dv->light_mode = on;
+        if (dv->doc)
+            dv->doc->light_mode = on;
+        if (dv->layout)
+            au_layout_set_light_mode(dv->layout, on);
     }
     au_frames_settings_changed(dv);
 }
@@ -1683,6 +1697,15 @@ static AuNode *tree_scope(AuElement *el)
     return au_is_shadow_root(r) ? r : NULL;
 }
 
+static bool light_skip_sheet_url(const char *url)
+{
+    if (!url)
+        return false;
+    return strstr(url, "fonts.googleapis.com/") != NULL || strstr(url, "fonts.gstatic.com/") != NULL ||
+           strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
+           strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL;
+}
+
 static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
 {
     if (dv->nslots == dv->slots_cap) {
@@ -1724,7 +1747,13 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
     } else {
         const char *href = attr(el, "href");
         char *abs = href ? au_url_resolve_dup(dv->base, href) : NULL;
-        if (abs) {
+        if (abs && dv->light_mode && light_skip_sheet_url(abs)) {
+            s->src->url = abs;
+            s->src->failed = true;
+            s->src->event = 1;
+            s->src->event_sent = true;
+            dv->link_events = true;
+        } else if (abs) {
             s->src->url = abs;
             s->src->cors = au_dv_cors_attr(el);
             start_sheet(dv, s->src);
@@ -1857,6 +1886,7 @@ DV_ENTRY_VOID(begin, (AuDocView * dv, const char *url), (dv, url))
     }
     dv->parser = au_html_parser_new(&opts);
     dv->doc = au_html_parser_document(dv->parser);
+    dv->doc->light_mode = dv->light_mode;
     au_node_ref(&dv->doc->node);
     if (dv->script)
         au_docscript_set_parser(dv->script, dv->parser, dv->doc);
@@ -2214,20 +2244,20 @@ static bool update_style(AuDocView *dv)
         dv->restyle_needed = false;
         dv->id_changed = false;
         changed = true;
-        if (dv->webfonts)
+        if (!dv->light_mode && dv->webfonts)
             au_webfonts_scan(dv->webfonts, dv->doc, fetch_font, dv);
     } else if (dv->restyle_needed) {
         au_css_restyle(dv->resolver, dv->doc);
         dv->stats.styled_elements += au_css_resolver_styled_count(dv->resolver) - styled0;
         if (dv->check && dv->struct_changed)
             check_restyle(dv);
-        if (dv->struct_changed || dv->id_changed || au_css_resolver_changed(dv->resolver))
+        if (!dv->light_mode || dv->struct_changed || dv->id_changed || au_css_resolver_changed(dv->resolver))
             au_layout_styles_changed(dv->layout);
         dv->restyle_needed = false;
         dv->id_changed = false;
         /* New text may need a web font not fetched yet (it returns at
          * once when every font is fetched or fetching). */
-        if (dv->struct_changed && dv->webfonts)
+        if (!dv->light_mode && dv->struct_changed && dv->webfonts)
             au_webfonts_scan(dv->webfonts, dv->doc, fetch_font, dv);
     }
     dv->struct_changed = false;
@@ -2327,12 +2357,14 @@ DV_ENTRY(bool, update, (AuDocView * dv), (dv))
         dv->slim_scrolls = NULL;
         dv->nslim_scrolls = 0;
     }
-    int lazy = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
-                                          (float)dv->vh);
-    if (lazy > 0) {
-        au_docimages_tree_changed(dv->imgs);
-        if (lazy == 2 && au_layout_update(dv->layout, (float)dv->vw, (float)dv->vh))
-            laid_out = true;
+    if (dv->light_mode) {
+        int lazy = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
+                                              (float)dv->vh);
+        if (lazy > 0) {
+            au_docimages_tree_changed(dv->imgs);
+            if (lazy == 2 && au_layout_update(dv->layout, (float)dv->vw, (float)dv->vh))
+                laid_out = true;
+        }
     }
     if (laid_out) {
         changed = true;
@@ -2461,7 +2493,7 @@ int au_docview_scroll_damage(AuDocView *dv, int ox, int oy, int nx, int ny, AuIR
 
 void au_dv_kick_lazy_images(AuDocView *dv)
 {
-    if (!dv || !dv->doc || !dv->layout)
+    if (!dv || !dv->light_mode || !dv->doc || !dv->layout)
         return;
     int r = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
                                        (float)dv->vh);
@@ -2507,7 +2539,7 @@ static void set_state(AuDocView *dv, AuElement **slot, AuElement *el, uint32_t b
     *slot = el;
     if (el)
         au_node_ref(&el->node);
-    if (!dv->restyle_needed && (!dv->resolver || au_css_resolver_has_dirty(dv->resolver, dv->doc)))
+    if (!dv->light_mode || (!dv->restyle_needed && (!dv->resolver || au_css_resolver_has_dirty(dv->resolver, dv->doc))))
         dv->restyle_needed = true;
 }
 
@@ -3224,7 +3256,7 @@ void au_dv_dom_changed(AuDocView *dv, AuNode *n, AuAtom attr_name, int kind)
          * (au_element_remove_attr clears AU_STATE_MODAL): :modal changes. */
         if (el->tag == AU_ATOM_dialog && !strcmp(an, "open"))
             au_css_invalidate(dv->resolver, el, AU_CSS_CHANGE_STATE, 0);
-        if (!dv->restyle_needed && au_css_resolver_has_dirty(dv->resolver, dv->doc))
+        if (!dv->light_mode || (!dv->restyle_needed && au_css_resolver_has_dirty(dv->resolver, dv->doc)))
             dv->restyle_needed = true;
     } else if (kind == 5) { /* a control's value or selection: repaint only */
         if (el)

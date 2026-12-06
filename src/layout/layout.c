@@ -2234,6 +2234,18 @@ void au_layout_set_dark(AuLayout *L, bool dark)
         L->need_build = true; /* a <source media> or sizes condition may choose another image */
 }
 
+void au_layout_set_light_mode(AuLayout *L, bool on)
+{
+    if (!L || L->light_mode == on)
+        return;
+    L->light_mode = on;
+    L->need_restack = true;
+    L->need_paint = true;
+    L->dmg_all = true;
+    if (!on && L->has_lazy_images)
+        L->need_build = true;
+}
+
 bool au_layout_update(AuLayout *L, float vw, float vh)
 {
     if (vw < 1)

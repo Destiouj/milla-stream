@@ -2749,6 +2749,12 @@ static const JSCFunctionListEntry template_proto[] = {
     JS_CGETSET_DEF("content", g_template_content, NULL),
 };
 
+static JSValue n_light_mode(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    AuJs *js = js_of_ctx(ctx);
+    return JS_NewBool(ctx, js->doc && js->doc->light_mode);
+}
+
 static const JSCFunctionListEntry dom_natives[] = {
     JS_CFUNC_DEF("attrAt", 2, n_attr_at),
     JS_CFUNC_DEF("attrCount", 1, n_attr_count),
@@ -2775,6 +2781,7 @@ static const JSCFunctionListEntry dom_natives[] = {
     JS_CFUNC_DEF("newDoctype", 3, n_new_doctype),
     JS_CFUNC_DEF("is", 2, n_is),
     JS_CFUNC_DEF("eventParent", 1, n_event_parent),
+    JS_CFUNC_DEF("lightMode", 0, n_light_mode),
 };
 
 #define PUT(iface, tab) JS_SetPropertyFunctionList(ctx, js->proto[iface], tab, JS_COUNTOF(tab))

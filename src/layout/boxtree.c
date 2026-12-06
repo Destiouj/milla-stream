@@ -1567,7 +1567,7 @@ static void setup_replaced(Builder *B, LBlock *k)
         if (alt)
             rep->alt = ar_strndup(&B->L->tree, alt, strlen(alt));
         if (au_is_html_element(n, AU_ATOM_img)) {
-            if (B->L->env.image_known) {
+            if (B->L->light_mode && B->L->env.image_known) {
                 const char *ld = attr_s(n, "loading");
                 if (ld && au_ieq(ld, strlen(ld), "lazy", 4))
                     rep->lazy_defer = true;

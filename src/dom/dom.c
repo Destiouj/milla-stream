@@ -657,6 +657,23 @@ AuElement *au_document_get_element_by_id(AuDocument *doc, AuAtom id, bool *has_d
         *has_dup = false;
     if (!doc || !id)
         return NULL;
+    if (!doc->light_mode) {
+        const AuNode *root = &doc->node;
+        AuElement *first = NULL;
+        for (AuNode *c = root->first_child; c; c = au_node_next(c, root)) {
+            if (c->type == AU_NODE_ELEMENT && ((AuElement *)c)->id == id) {
+                if (!first) {
+                    first = (AuElement *)c;
+                    if (!has_dup)
+                        return first;
+                } else {
+                    *has_dup = true;
+                    return first;
+                }
+            }
+        }
+        return first;
+    }
     if (doc->id_built_ver != doc->id_ver)
         id_map_rebuild(doc);
     if (!doc->id_cap)
