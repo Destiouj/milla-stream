@@ -41,6 +41,7 @@ typedef struct Updater {
     bool loaded_once;
     bool startup_prompt;
     bool cleanup_old_pending;
+    int cleanup_old_tries;
     unsigned long cleanup_after_tick;
 
     /* Parsed manifest entries (newest first) */
@@ -984,8 +985,10 @@ static void apply_staged_binary_and_restart(void)
 
     /* Remove any stale Milla.old first. */
     FSSpec old_spec;
-    if (FSMakeFSSpec(g_up.app_spec.vRefNum, g_up.app_spec.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr)
-        FSpDelete(&old_spec);
+    if (FSMakeFSSpec(g_up.app_spec.vRefNum, g_up.app_spec.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr) {
+        (void)FSpRstFLock(&old_spec);
+        (void)FSpDelete(&old_spec);
+    }
 
     /* Rename running binary -> Milla.old, then Milla.new -> original name. */
     OSErr err = FSpRename(&g_up.app_spec, (ConstStr255Param) "\pMilla.old");
@@ -1034,16 +1037,26 @@ void mac_updater_startup(void)
     snprintf(g_up.status, sizeof g_up.status, "Current version: %s", AU_VERSION);
     g_up.status_gen = 1;
 
-    /* Clean up Milla.old left by a previous update/downgrade. */
+    /* Clean up Milla.old (and any interrupted Milla.new) left by a previous update. */
     FSSpec app;
     if (get_running_app_spec(&app)) {
         FSSpec old_spec;
         if (FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr) {
-            if (FSpDelete(&old_spec) != noErr) {
-                /* Old process may still be finishing its exit; retry shortly. */
+            (void)FSpRstFLock(&old_spec);
+            if (FSpDelete(&old_spec) == noErr) {
+                FlushVol(NULL, app.vRefNum);
+            } else {
+                /* Old process may still be finishing its exit; retry several times. */
                 g_up.cleanup_old_pending = true;
-                g_up.cleanup_after_tick = TickCount() + 120u;
+                g_up.cleanup_old_tries = 10;
+                g_up.cleanup_after_tick = TickCount() + 90u;
             }
+        }
+        FSSpec tmp_new;
+        if (FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.new", &tmp_new) == noErr) {
+            (void)FSpRstFLock(&tmp_new);
+            if (FSpDelete(&tmp_new) == noErr)
+                FlushVol(NULL, app.vRefNum);
         }
     }
 
@@ -1060,11 +1073,21 @@ bool mac_updater_busy(void)
 void mac_updater_idle(void)
 {
     if (g_up.cleanup_old_pending && TickCount() >= g_up.cleanup_after_tick) {
-        g_up.cleanup_old_pending = false;
         FSSpec app, old_spec;
+        bool gone = true;
         if (get_running_app_spec(&app) &&
-            FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr)
-            FSpDelete(&old_spec);
+            FSMakeFSSpec(app.vRefNum, app.parID, (ConstStr255Param) "\pMilla.old", &old_spec) == noErr) {
+            (void)FSpRstFLock(&old_spec);
+            if (FSpDelete(&old_spec) == noErr) {
+                FlushVol(NULL, app.vRefNum);
+            } else {
+                gone = false;
+            }
+        }
+        if (gone || --g_up.cleanup_old_tries <= 0)
+            g_up.cleanup_old_pending = false;
+        else
+            g_up.cleanup_after_tick = TickCount() + 120u;
     }
 
     if (g_up.pending_blacklist) {
@@ -1146,7 +1169,10 @@ void mac_updater_finish_relaunch(void)
     memset(&lp, 0, sizeof lp);
     lp.launchBlockID = extendedBlock;
     lp.launchEPBLength = extendedBlockLen;
-    lp.launchControlFlags = (LaunchFlags)(launchContinue | 0x0800); /* launchNoFileFlags */
+    /* Chain-launch WITHOUT launchContinue: Mac OS 9 Process Manager terminates
+     * the old Milla process FIRST, freeing its entire RAM partition and closing
+     * Milla.old's resource fork, then launches the new Milla in that memory. */
+    lp.launchControlFlags = (LaunchFlags)0x0800; /* launchNoFileFlags */
     lp.launchAppSpec = &g_up.relaunch_spec;
     (void)LaunchApplication(&lp);
 }
