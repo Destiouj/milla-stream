@@ -125,12 +125,14 @@ static const Hint hints[] = {
      H_SMALL | H_STATUS_LIST},
     {AU_PREF_BLOCK_ALLOW,               L, 270, 110, 144, 270, R - 144, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     {AU_PREF_BLOCK_DENY,                L, 296, 110, 144, 296, R - 144, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_LIGHT_MODE,                0, 0, 0,      L,  56, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_LIGHT_MODE_NOTE,           0, 0, 0, L + 20,  78, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_FLAT_RENDER,               0, 0, 0,      L, 136, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_FLAT_RENDER_NOTE,          0, 0, 0, L + 20, 158, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_NO_AUTHOR_CSS,             0, 0, 0,      L, 216, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {AU_PREF_NO_AUTHOR_CSS_NOTE,        0, 0, 0, L + 20, 238, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE,                0, 0, 0,      L,  48, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_LIGHT_MODE_NOTE,           0, 0, 0, L + 20,  70, 540, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_FLAT_RENDER,               0, 0, 0,      L, 122, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_FLAT_RENDER_NOTE,          0, 0, 0, L + 20, 144, 540, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_NO_AUTHOR_CSS,             0, 0, 0,      L, 196, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_NO_AUTHOR_CSS_NOTE,        0, 0, 0, L + 20, 218, 540, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_SKIP_SSR_JS,               0, 0, 0,      L, 270, 560, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {AU_PREF_SKIP_SSR_JS_NOTE,          0, 0, 0, L + 20, 292, 540, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 };
 
 static const Hint *hint_of(AuPrefId id)

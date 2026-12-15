@@ -112,6 +112,7 @@ struct AuDocView {
     bool light_mode; /* Light mode (au_docview_set_light_mode) */
     bool flat_render; /* Fast flat rendering (au_docview_set_flat_render) */
     bool no_author_css; /* Minimal CSS (au_docview_set_no_author_css) */
+    bool skip_ssr_js; /* Skip heavy SSR JS hydration (au_docview_set_skip_ssr_js) */
     AuCssResolver *resolver;
     AuLayout *layout;
     SheetSlot *slots;

@@ -1263,6 +1263,12 @@ DV_ENTRY_VOID(set_no_author_css, (AuDocView *dv, bool on), (dv, on))
     au_frames_settings_changed(dv);
 }
 
+DV_ENTRY_VOID(set_skip_ssr_js, (AuDocView *dv, bool on), (dv, on))
+{
+    dv->skip_ssr_js = on;
+    au_frames_settings_changed(dv);
+}
+
 DV_ENTRY_VOID(resource_head,
               (AuDocView * dv, uint32_t id, int status, const char *status_text, const char *final_url,
                const char *const *headers, size_t nheaders),

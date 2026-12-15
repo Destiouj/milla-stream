@@ -77,6 +77,10 @@ typedef struct AuPrefs {
     /* Minimal CSS: skips downloading and applying page stylesheets
      * (<link> and <style>) for maximum speed on heavy sites. */
     bool no_author_css;
+    /* Skip heavy SSR JS: skips React/SPA hydration modules on pages already
+     * rendered by the server (e.g. GitHub repos/files/releases) and blocks
+     * analytics/telemetry scripts. */
+    bool skip_ssr_js;
 
     /* Fonts: family names and sizes in pixels */
     char *font_serif, *font_sans, *font_mono;

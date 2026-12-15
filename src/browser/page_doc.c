@@ -556,6 +556,7 @@ static void apply_font_prefs(AuPage *p)
     au_docview_set_light_mode(p->dv, pr && pr->light_mode);
     au_docview_set_flat_render(p->dv, pr && pr->flat_render);
     au_docview_set_no_author_css(p->dv, pr && pr->no_author_css);
+    au_docview_set_skip_ssr_js(p->dv, pr && pr->skip_ssr_js);
 }
 
 /* ---- Image sizes ----
@@ -1977,9 +1978,13 @@ static bool render_held(AuPage *p)
         p->hold_moved_at = t;
     }
     /* bytes > 0: a render-blocking sheet (from the head) is pending */
+    bool light = p->dv && au_docview_light_mode(p->dv);
+    uint32_t hold_min = light && RENDER_HOLD_MS > 400 ? 400u : RENDER_HOLD_MS;
+    uint32_t hold_max = light ? 1500u : RENDER_HOLD_MAX_MS;
+    uint32_t hold_idle = light ? 500u : RENDER_HOLD_IDLE_MS;
     bool wait = p->loading && doc && (!au_document_body(doc) || sheets) &&
-                (since < RENDER_HOLD_MS ||
-                 (bytes > 0 && since < RENDER_HOLD_MAX_MS && t - p->hold_moved_at < RENDER_HOLD_IDLE_MS));
+                (since < hold_min ||
+                 (bytes > 0 && since < hold_max && t - p->hold_moved_at < hold_idle));
     if (!wait) {
         p->hold_over = true;
         p->dirty = true; /* the first layout is due */

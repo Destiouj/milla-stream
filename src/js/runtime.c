@@ -1479,8 +1479,7 @@ void js_code_save(AuJs *js, const uint8_t key[AU_JS_CODE_KEY], JSValueConst fn, 
     AuJs *r = js->root;
     const AuJsCodeStore *s = r->settings.code;
     bool no_text = len >= JS_NO_TEXT_SCRIPT;
-    bool light = js->doc && js->doc->light_mode;
-    if (!seen && !no_text && !light && r->settings.lazy_functions >= 0)
+    if (!seen && !no_text && r->settings.lazy_functions >= 0)
         return; /* the next compile has the hints */
     if (r->live_bytes > r->settings.memory_limit / 4 * 3)
         return;
