@@ -241,6 +241,28 @@ static void remove_all_children(AuNode *n)
         au_node_remove(n->first_child);
 }
 
+static bool node_is_observed(const AuJs *js, const AuNode *n)
+{
+    if (!js->observers)
+        return false;
+    for (const AuNode *p = n; p; p = p->parent)
+        if (p->flags & JS_NODEF_OBSERVED)
+            return true;
+    return false;
+}
+
+static bool el_is_custom_cand(const AuJs *js, const AuElement *el)
+{
+    if (!js->ce_defs || el->ns != AU_NS_HTML)
+        return false;
+    if (memchr(au_atom_str(el->tag), '-', au_atom_len(el->tag)))
+        return true;
+    if (!el->nattrs)
+        return false;
+    AuAtom is_atom = au_atom_lookup("is", 2);
+    return is_atom && au_element_get_attr(el, is_atom) != NULL;
+}
+
 static JSValue s_text_content(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 {
     JSTHIS(n);
@@ -250,14 +272,14 @@ static JSValue s_text_content(JSContext *ctx, JSValueConst this_val, JSValueCons
     char *s = JS_IsNull(val) ? NULL : arg_str(ctx, val, &len);
     if (!JS_IsNull(val) && !s)
         return JS_EXCEPTION;
+    bool light = n->doc && n->doc->light_mode;
     if (is_chardata(n)) {
         AuText *tx = (AuText *)n;
         const char *ns = s ? s : "";
-        if (!(n->doc && n->doc->light_mode && js->observers == 0 && tx->len == len &&
+        if (!(light && !node_is_observed(js, n) && tx->len == len &&
               (len == 0 || memcmp(tx->data, ns, len) == 0)))
             au_text_set(tx, ns, len);
-    } else if (n->doc && n->doc->light_mode && js->observers == 0 && js->ce_defs == 0 && js->live_ranges == 0 &&
-               n->first_child == n->last_child) {
+    } else if (light && js->live_ranges == 0 && !node_is_observed(js, n) && n->first_child == n->last_child) {
         if (len == 0) {
             if (n->first_child)
                 remove_all_children(n);
@@ -303,7 +325,7 @@ static JSValue s_node_value(JSContext *ctx, JSValueConst this_val, JSValueConst 
         return JS_EXCEPTION;
     AuText *tx = (AuText *)n;
     const char *ns = s ? s : "";
-    if (!(n->doc && n->doc->light_mode && js->observers == 0 && tx->len == len &&
+    if (!(n->doc && n->doc->light_mode && !node_is_observed(js, n) && tx->len == len &&
           (len == 0 || memcmp(tx->data, ns, len) == 0)))
         au_text_set(tx, ns, len);
     au_free(s);
@@ -907,7 +929,7 @@ static JSValue m_set_attribute(JSContext *ctx, JSValueConst this_val, int argc, 
     char *v = arg_str(ctx, argv[1], &len);
     if (!a || !v)
         return JS_EXCEPTION;
-    if (e->node.doc && e->node.doc->light_mode && js->observers == 0 && js->ce_defs == 0) {
+    if (e->node.doc && e->node.doc->light_mode && !node_is_observed(js, &e->node) && !el_is_custom_cand(js, e)) {
         const AuAttr *cur = au_element_attr(e, a);
         if (cur && cur->len == len && (len == 0 || memcmp(cur->value, v, len) == 0)) {
             au_free(v);
@@ -1186,11 +1208,101 @@ void js_selectors_free(AuJs *js)
     js->selector_long = NULL;
 }
 
+static bool is_simple_ident(const char *s, size_t n)
+{
+    if (!n || n > 64)
+        return false;
+    unsigned char c0 = (unsigned char)s[0];
+    if (c0 == '-') {
+        if (n == 1 || ((unsigned char)s[1] >= '0' && (unsigned char)s[1] <= '9'))
+            return false;
+    } else if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_')) {
+        return false;
+    }
+    for (size_t i = 1; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+static bool is_simple_lower_tag(const char *s, size_t n)
+{
+    if (!n || n > 64)
+        return false;
+    unsigned char c0 = (unsigned char)s[0];
+    if (!(c0 >= 'a' && c0 <= 'z'))
+        return false;
+    for (size_t i = 1; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+/* Light-mode fast classification for simple single-token selectors (tag, .class,
+ * #id, [attr]): returns 1..4 on match (setting *out_atom via read-only lookup,
+ * so 0 proves no element in the document can match), or 0 to fall back. */
+static int fast_simple_selector(JSContext *ctx, JSValueConst v, AuAtom *out_atom)
+{
+    size_t n;
+    const char *s = JS_ToCStringLen(ctx, &n, v);
+    if (!s)
+        return -1;
+    int kind = 0;
+    *out_atom = 0;
+    if (n > 0 && n <= 64) {
+        if (s[0] == '.' && is_simple_ident(s + 1, n - 1)) {
+            *out_atom = au_atom_lookup(s + 1, n - 1);
+            kind = 2;
+        } else if (s[0] == '#' && is_simple_ident(s + 1, n - 1)) {
+            *out_atom = au_atom_lookup(s + 1, n - 1);
+            kind = 3;
+        } else if (s[0] == '[' && n >= 3 && s[n - 1] == ']' && is_simple_lower_tag(s + 1, n - 2)) {
+            *out_atom = au_atom_lookup(s + 1, n - 2);
+            kind = 4;
+        } else if (is_simple_lower_tag(s, n)) {
+            *out_atom = au_atom_lookup(s, n);
+            kind = 1;
+        }
+    }
+    JS_FreeCString(ctx, s);
+    return kind;
+}
+
+static inline bool fast_el_matches(const AuElement *e, int kind, AuAtom atom)
+{
+    if (!atom)
+        return false;
+    switch (kind) {
+    case 1:
+        return e->tag == atom;
+    case 2:
+        return au_element_has_class(e, atom);
+    case 3:
+        return e->id == atom;
+    case 4:
+        return au_element_attr(e, atom) != NULL;
+    default:
+        return false;
+    }
+}
+
 static JSValue m_matches(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSTHIS_EL(e);
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "matches: 1 argument required");
+    if (e->node.doc && e->node.doc->light_mode && e->node.doc->quirks != AU_QUIRKS_FULL) {
+        AuAtom atom = 0;
+        int fk = fast_simple_selector(ctx, argv[0], &atom);
+        if (fk < 0)
+            return JS_EXCEPTION;
+        if (fk > 0)
+            return JS_NewBool(ctx, fast_el_matches(e, fk, atom));
+    }
     AuCssSelectorList *l = arg_selector(ctx, argv[0]);
     if (!l)
         return JS_EXCEPTION;
@@ -1203,6 +1315,20 @@ static JSValue m_closest(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     JSTHIS_EL(e);
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "closest: 1 argument required");
+    if (e->node.doc && e->node.doc->light_mode && e->node.doc->quirks != AU_QUIRKS_FULL) {
+        AuAtom atom = 0;
+        int fk = fast_simple_selector(ctx, argv[0], &atom);
+        if (fk < 0)
+            return JS_EXCEPTION;
+        if (fk > 0) {
+            if (!atom)
+                return JS_NULL;
+            for (AuNode *p = &e->node; p && p->type == AU_NODE_ELEMENT; p = p->parent)
+                if (fast_el_matches((const AuElement *)p, fk, atom))
+                    return js_wrap(js, p);
+            return JS_NULL;
+        }
+    }
     AuCssSelectorList *l = arg_selector(ctx, argv[0]);
     if (!l)
         return JS_EXCEPTION;
@@ -1220,6 +1346,26 @@ static JSValue m_query_selector(JSContext *ctx, JSValueConst this_val, int argc,
     JSTHIS(n);
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "querySelector: 1 argument required");
+    if (n->doc && n->doc->light_mode && n->doc->quirks != AU_QUIRKS_FULL) {
+        AuAtom atom = 0;
+        int fk = fast_simple_selector(ctx, argv[0], &atom);
+        if (fk < 0)
+            return JS_EXCEPTION;
+        if (fk > 0) {
+            if (!atom)
+                return JS_NULL;
+            if (fk == 3 && n->type == AU_NODE_DOCUMENT) {
+                bool dup = false;
+                AuElement *hit = au_document_get_element_by_id((AuDocument *)n, atom, &dup);
+                if (!hit || !dup)
+                    return js_wrap(js, hit ? &hit->node : NULL);
+            }
+            for (AuNode *c = n->first_child; c; c = au_node_next(c, n))
+                if (c->type == AU_NODE_ELEMENT && fast_el_matches((const AuElement *)c, fk, atom))
+                    return js_wrap(js, c);
+            return JS_NULL;
+        }
+    }
     AuCssSelectorList *l = arg_selector(ctx, argv[0]);
     if (!l)
         return JS_EXCEPTION;
@@ -1235,6 +1381,48 @@ static JSValue m_query_selector_all(JSContext *ctx, JSValueConst this_val, int a
     JSTHIS(root);
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "querySelectorAll: 1 argument required");
+    if (root->doc && root->doc->light_mode && root->doc->quirks != AU_QUIRKS_FULL) {
+        AuAtom atom = 0;
+        int fk = fast_simple_selector(ctx, argv[0], &atom);
+        if (fk < 0)
+            return JS_EXCEPTION;
+        if (fk > 0) {
+            if (!atom)
+                return JS_NewArray(ctx);
+            if (fk == 3 && root->type == AU_NODE_DOCUMENT) {
+                bool dup = false;
+                AuElement *hit = au_document_get_element_by_id((AuDocument *)root, atom, &dup);
+                if (!hit)
+                    return JS_NewArray(ctx);
+                if (!dup) {
+                    au_node_ref(&hit->node);
+                    JSValue arr = JS_NewArray(ctx);
+                    JS_SetPropertyUint32(ctx, arr, 0, js_wrap(js, &hit->node));
+                    au_node_unref(&hit->node);
+                    return arr;
+                }
+            }
+            AuNode **found = NULL;
+            uint32_t nf = 0, cap = 0;
+            for (AuNode *c = root->first_child; c; c = au_node_next(c, root))
+                if (c->type == AU_NODE_ELEMENT && fast_el_matches((const AuElement *)c, fk, atom)) {
+                    if (nf == cap) {
+                        cap = cap ? cap * 2 : 16;
+                        found = au_realloc(found, cap * sizeof *found);
+                    }
+                    found[nf++] = c;
+                }
+            for (uint32_t i = 0; i < nf; i++)
+                au_node_ref(found[i]);
+            JSValue arr = JS_NewArray(ctx);
+            for (uint32_t i = 0; i < nf; i++) {
+                JS_SetPropertyUint32(ctx, arr, i, js_wrap(js, found[i]));
+                au_node_unref(found[i]);
+            }
+            au_free(found);
+            return arr;
+        }
+    }
     AuCssSelectorList *l = arg_selector(ctx, argv[0]);
     if (!l)
         return JS_EXCEPTION;

@@ -471,6 +471,19 @@ void au_js_run_module(AuJs *js, AuElement *el, const char *src, size_t len, cons
     au_js_checkpoint(js);
 }
 
+void au_js_prefetch_module(AuJs *js, const char *url)
+{
+    Modules *m = M(js);
+    if (!js || js->closing || !m || js->settings.scripts_off || !url || !*url)
+        return;
+    if (find_src(m, url) || JS_FindLoadedModule(js->ctx, url))
+        return;
+    JSValue u = JS_NewString(js->ctx, url);
+    JSValue r = js_call_prelude(js, "prefetchModule", 1, &u);
+    JS_FreeValue(js->ctx, r);
+    JS_FreeValue(js->ctx, u);
+}
+
 static const JSCFunctionListEntry module_natives[] = {
     JS_CFUNC_DEF("moduleFinished", 2, n_module_finished),
     JS_CFUNC_DEF("moduleEval", 3, n_module_eval),

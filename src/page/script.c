@@ -1173,6 +1173,8 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
                 start_module(s, p);
                 free_pending(p);
             } else {
+                if (s->dv->light_mode && p->url)
+                    au_js_prefetch_module(s->js, p->url);
                 if (s->defer_tail)
                     s->defer_tail->next = p;
                 else

@@ -1736,13 +1736,28 @@ static AuNode *tree_scope(AuElement *el)
     return au_is_shadow_root(r) ? r : NULL;
 }
 
-static bool light_skip_sheet_url(const char *url)
+static bool light_skip_sheet_url(const AuDocView *dv, const char *url)
 {
     if (!url)
         return false;
-    return strstr(url, "fonts.googleapis.com/") != NULL || strstr(url, "fonts.gstatic.com/") != NULL ||
-           strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
-           strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL;
+    if (strstr(url, "fonts.googleapis.com/") != NULL || strstr(url, "fonts.gstatic.com/") != NULL ||
+        strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
+        strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL)
+        return true;
+    /* GitHub ships 4+ color theme CSS files plus an 815 KB marketing brand sheet on
+     * every page; in Light mode keep only the active light/dark theme sheet. */
+    if (strstr(url, "github.githubassets.com/assets/") != NULL) {
+        if (strstr(url, "/primer-react-brand-css.") != NULL || strstr(url, "/light_high_contrast-") != NULL ||
+            strstr(url, "/dark_high_contrast-") != NULL || strstr(url, "/light_colorblind") != NULL ||
+            strstr(url, "/dark_colorblind") != NULL || strstr(url, "/light_tritanopia") != NULL ||
+            strstr(url, "/dark_tritanopia") != NULL || strstr(url, "/dark_dimmed") != NULL)
+            return true;
+        if (!dv->dark && strstr(url, "/dark-") != NULL)
+            return true;
+        if (dv->dark && strstr(url, "/light-") != NULL)
+            return true;
+    }
+    return false;
 }
 
 static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
@@ -1799,7 +1814,7 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
     } else {
         const char *href = attr(el, "href");
         char *abs = href ? au_url_resolve_dup(dv->base, href) : NULL;
-        if (abs && dv->light_mode && light_skip_sheet_url(abs)) {
+        if (abs && dv->light_mode && light_skip_sheet_url(dv, abs)) {
             s->src->url = abs;
             s->src->failed = true;
             s->src->event = 1;

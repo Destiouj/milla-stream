@@ -46,6 +46,13 @@ static void queue_delivery(AuJs *js)
 static void push_mut(AuJs *js, uint8_t kind, AuNode *target, AuNode *added, AuNode *removed, AuNode *prev,
                      AuNode *next, AuAtom attr, const char *old, size_t old_len)
 {
+    AuNode *obs[JS_MUT_MAX_OBSERVED];
+    uint8_t nobs = 0;
+    for (AuNode *n = target; n && nobs < JS_MUT_MAX_OBSERVED; n = n->parent)
+        if (n->flags & JS_NODEF_OBSERVED)
+            obs[nobs++] = n;
+    if (nobs == 0 && js->doc && js->doc->light_mode)
+        return;
     queue_delivery(js);
     if (js->nmuts >= 100000)
         return; /* a runaway script: drop records rather than memory */
@@ -64,10 +71,9 @@ static void push_mut(AuJs *js, uint8_t kind, AuNode *target, AuNode *added, AuNo
     m->old = old ? au_strndup(old, old_len) : NULL;
     m->old_len = old_len;
     m->batch = js->mut_batch;
-    m->nobs = 0;
-    for (AuNode *n = target; n && m->nobs < JS_MUT_MAX_OBSERVED; n = n->parent)
-        if (n->flags & JS_NODEF_OBSERVED)
-            m->obs[m->nobs++] = au_node_ref(n);
+    m->nobs = nobs;
+    for (uint8_t i = 0; i < nobs; i++)
+        m->obs[i] = au_node_ref(obs[i]);
 }
 
 static bool is_custom_candidate(const AuNode *n)
@@ -79,7 +85,10 @@ static bool is_custom_candidate(const AuNode *n)
         return false;
     if (memchr(au_atom_str(el->tag), '-', au_atom_len(el->tag)))
         return true;
-    return au_element_get_attr(el, au_atom("is", 2)) != NULL;
+    if (!el->nattrs)
+        return false;
+    AuAtom is_atom = au_atom_lookup("is", 2);
+    return is_atom && au_element_get_attr(el, is_atom) != NULL;
 }
 
 static void push_react(AuJs *js, uint8_t kind, AuElement *el, AuAtom attr, const char *old, size_t old_len, bool had)

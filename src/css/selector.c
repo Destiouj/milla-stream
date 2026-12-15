@@ -1316,13 +1316,15 @@ typedef struct {
     AuAtom req_class;
     AuAtom req_tag_html;
     AuAtom req_tag_other;
+    AuAtom req_attr_html;
+    AuAtom req_attr_other;
     AuNode *walk_root;
     AuElement *exact;
 } QueryPlan;
 
 static QueryPlan make_query_plan(const AuCssSelectorList *l, AuNode *root, bool quirks)
 {
-    QueryPlan p = {0, 0, 0, 0, root, NULL};
+    QueryPlan p = {0, 0, 0, 0, 0, 0, root, NULL};
     if (!l || !l->l || !l->l->n || !root) {
         p.walk_root = NULL;
         return p;
@@ -1348,6 +1350,9 @@ static QueryPlan make_query_plan(const AuCssSelectorList *l, AuNode *root, bool 
         } else if (c->type == SC_TAG && !(c->flags & (SCF_NS_NONE | SCF_NS_SET)) && !p.req_tag_html) {
             p.req_tag_html = css_comp_name(c);
             p.req_tag_other = css_comp_name_cs(c);
+        } else if (c->type == SC_ATTR && !(c->flags & (SCF_NS_ANY | SCF_NS_SET)) && !p.req_attr_html) {
+            p.req_attr_html = css_comp_name(c);
+            p.req_attr_other = css_comp_name_cs(c);
         }
         k++;
     }
@@ -1406,6 +1411,8 @@ static inline bool query_prefilter_ok(const QueryPlan *p, const AuElement *el)
     if (p->req_tag_html && el->tag != (el->ns == AU_NS_HTML ? p->req_tag_html : p->req_tag_other))
         return false;
     if (p->req_class && !au_element_has_class(el, p->req_class))
+        return false;
+    if (p->req_attr_html && !au_element_attr(el, el->ns == AU_NS_HTML ? p->req_attr_html : p->req_attr_other))
         return false;
     return true;
 }

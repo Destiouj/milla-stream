@@ -428,6 +428,8 @@ void au_js_mute_script(AuJs *js, const char *url);
  * called once the module has evaluated (or failed); it may be NULL. */
 void au_js_run_module(AuJs *js, AuElement *el, const char *src, size_t len, const char *url,
                       void (*done)(void *ctx, AuElement *el, bool ok), void *ctx);
+/* Starts fetching a deferred module script's bytes ahead of evaluation. */
+void au_js_prefetch_module(AuJs *js, const char *url);
 /* Evaluates src as a script and appends the result's string form to out
  * (for the host tool and tests). Returns false on an exception. */
 bool au_js_eval(AuJs *js, const char *src, size_t len, AuBuf *out);

@@ -723,6 +723,9 @@ async function runModuleScript(url, src, el) {
         return false;
     }
 }
+P.prefetchModule = function (url) {
+    if (url) fetchModule(url);
+};
 P.runModule = function (url, src, el, id) {
     runModuleScript(url, src, el).then((ok) => N.moduleFinished(id, ok));
 };
