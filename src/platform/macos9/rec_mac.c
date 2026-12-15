@@ -1,28 +1,24 @@
-/* Recordilla ('RCDL') Apple Event IPC client for Milla on Mac OS 9. */
+/* Embedded in-page Recordilla player for Milla on Mac OS 9. */
 #include "rec_mac.h"
 
 #include "core/core.h"
 #include "mac.h"
 #include "media/hls.h"
+#include "rec/rec_player.h"
 
-#include <Multiverse.h>
-#include <stdio.h>
 #include <string.h>
 
-enum {
-    kRecCreator = 'RCDL',
-    kRecAEClass = 'RCDL',
-    kRecAEPlay = 'PLAY',
-    kRecAEStop = 'STOP',
-    kRecKeyUserAgent = 'USAG',
-    kRecKeyTitle = 'TITL',
-    kRecKeyFlags = 'FLAG'
+struct MacRecPlayer {
+    WindowPtr win;
+    RecPlayer *player;
+    char *url;
+    AuIRect doc_rect;
+    AuIRect page_rect;
+    int scroll_x;
+    int scroll_y;
+    AuIRect win_rect;
+    AuIRect clip_rect;
 };
-
-static bool g_have_cached_spec = false;
-static FSSpec g_cached_spec;
-static char g_last_url[1024];
-static unsigned long g_last_ticks = 0;
 
 static bool ci_has_suffix(const char *url, const char *ext)
 {
@@ -53,6 +49,43 @@ static bool ci_contains(const char *s, const char *needle)
     return false;
 }
 
+static Rect to_qd_rect(AuIRect r)
+{
+    Rect q;
+    SetRect(&q, (short)r.x0, (short)r.y0, (short)r.x1, (short)r.y1);
+    return q;
+}
+
+static void compute_rects(MacRecPlayer *r)
+{
+    int x0 = r->doc_rect.x0 - r->scroll_x + r->page_rect.x0;
+    int y0 = r->doc_rect.y0 - r->scroll_y + r->page_rect.y0;
+    int x1 = r->doc_rect.x1 - r->scroll_x + r->page_rect.x0;
+    int y1 = r->doc_rect.y1 - r->scroll_y + r->page_rect.y0;
+    if (x1 - x0 < 200)
+        x1 = x0 + 200;
+    if (y1 - y0 < 28)
+        y1 = y0 + 28;
+    r->win_rect = (AuIRect){x0, y0, x1, y1};
+    r->clip_rect = au_irect_intersect(r->win_rect, r->page_rect);
+    if (r->player) {
+        Rect wr = to_qd_rect(r->win_rect);
+        Rect cr = to_qd_rect(r->clip_rect);
+        rec_player_set_rect(r->player, &wr);
+        rec_player_set_clip(r->player, &cr);
+    }
+}
+
+void mac_rec_init(void)
+{
+    rec_player_global_init();
+}
+
+bool mac_rec_any_active(void)
+{
+    return rec_player_any_active();
+}
+
 bool mac_rec_supports_url(const char *url)
 {
     if (!url || !url[0])
@@ -62,7 +95,7 @@ bool mac_rec_supports_url(const char *url)
                    (len >= 8 && au_ieq(url, 8, "https://", 8));
     if (!is_http)
         return false;
-    /* Recordilla natively streams H.264 + AAC + Opus inside MP4/M4V/MOV/M4A/DASH
+    /* Embedded Recordilla streams H.264 + AAC + Opus inside MP4/M4V/MOV/M4A/DASH
      * and WebM containers over HTTP/HTTPS with zero full-file download.
      * Keep HLS (.m3u8) and MP3/WAV/AIFF (e.g. Spotify previews) on QuickTime. */
     if (au_hls_is_playlist(NULL, url))
@@ -75,250 +108,130 @@ bool mac_rec_supports_url(const char *url)
     return true;
 }
 
-static bool find_running_recordilla(ProcessSerialNumber *out)
+MacRecPlayer *mac_rec_new(WindowPtr win)
 {
-    ProcessSerialNumber psn = {0, 0};
-    ProcessInfoRec info;
-    while (GetNextProcess(&psn) == noErr) {
-        memset(&info, 0, sizeof info);
-        info.processInfoLength = sizeof info;
-        if (GetProcessInformation(&psn, &info) == noErr && info.processSignature == kRecCreator) {
-            if (out)
-                *out = psn;
-            return true;
-        }
-    }
-    return false;
+    MacRecPlayer *r = au_calloc(sizeof *r);
+    r->win = win;
+    return r;
 }
 
-static bool scan_dir_for_recordilla(short vref, long dir_id, int depth, FSSpec *out)
+void mac_rec_stop(MacRecPlayer *r)
 {
-    long subdirs[32];
-    int nsub = 0;
-    for (short idx = 1; idx <= 256; idx++) {
-        CInfoPBRec pb;
-        Str255 name;
-        memset(&pb, 0, sizeof pb);
-        pb.hFileInfo.ioNamePtr = name;
-        pb.hFileInfo.ioVRefNum = vref;
-        pb.hFileInfo.ioDirID = dir_id;
-        pb.hFileInfo.ioFDirIndex = idx;
-        if (PBGetCatInfoSync(&pb) != noErr)
-            break;
-        if ((pb.hFileInfo.ioFlAttrib & 0x10) != 0) {
-            if (depth > 0 && nsub < 32)
-                subdirs[nsub++] = pb.dirInfo.ioDrDirID;
-            continue;
-        }
-        if (pb.hFileInfo.ioFlFndrInfo.fdType == 'APPL' && pb.hFileInfo.ioFlFndrInfo.fdCreator == kRecCreator) {
-            if (FSMakeFSSpec(vref, dir_id, name, out) == noErr)
-                return true;
-        }
-    }
-    for (int i = 0; i < nsub; i++) {
-        if (scan_dir_for_recordilla(vref, subdirs[i], depth - 1, out))
-            return true;
-    }
-    return false;
+    if (!r)
+        return;
+    if (r->player)
+        rec_player_stop(r->player);
+    au_free(r->url);
+    r->url = NULL;
+    r->win_rect = (AuIRect){0, 0, 0, 0};
+    r->clip_rect = (AuIRect){0, 0, 0, 0};
 }
 
-static bool find_subdir_id(short vref, long parent_id, const unsigned char *pname, long *out_id)
+void mac_rec_free(MacRecPlayer *r)
 {
-    CInfoPBRec pb;
-    Str255 name;
-    memcpy(name, pname, (size_t)pname[0] + 1u);
-    memset(&pb, 0, sizeof pb);
-    pb.dirInfo.ioNamePtr = name;
-    pb.dirInfo.ioVRefNum = vref;
-    pb.dirInfo.ioDrDirID = parent_id;
-    pb.dirInfo.ioFDirIndex = 0;
-    if (PBGetCatInfoSync(&pb) == noErr && (pb.dirInfo.ioFlAttrib & 0x10) != 0) {
-        *out_id = pb.dirInfo.ioDrDirID;
+    if (!r)
+        return;
+    mac_rec_stop(r);
+    if (r->player) {
+        rec_player_free(r->player);
+        r->player = NULL;
+    }
+    au_free(r);
+}
+
+bool mac_rec_play(MacRecPlayer *r, const char *url, const char *user_agent, const char *title, AuIRect doc_rect,
+                  AuIRect page_rect, int scroll_x, int scroll_y)
+{
+    if (!r || !url || !url[0])
+        return false;
+    AuNet *net = g_app ? au_app_net(g_app) : NULL;
+    if (!net)
+        return false;
+    if (!r->player) {
+        r->player = rec_player_new(r->win, net);
+        if (!r->player)
+            return false;
+    }
+
+    /* Deduplicate repeated JS play() calls for the same active stream. */
+    if (rec_player_is_busy(r->player) && r->url && strcmp(r->url, url) == 0) {
+        r->doc_rect = doc_rect;
+        r->page_rect = page_rect;
+        r->scroll_x = scroll_x;
+        r->scroll_y = scroll_y;
+        compute_rects(r);
+        rec_player_draw(r->player);
         return true;
     }
-    return false;
-}
 
-static bool cache_found(const FSSpec *spec, FSSpec *out)
-{
-    g_cached_spec = *spec;
-    g_have_cached_spec = true;
-    *out = *spec;
+    mac_rec_stop(r);
+    r->doc_rect = doc_rect;
+    r->page_rect = page_rect;
+    r->scroll_x = scroll_x;
+    r->scroll_y = scroll_y;
+    compute_rects(r);
+
+    RecStreamSpec spec;
+    memset(&spec, 0, sizeof spec);
+    spec.primary_url = url;
+    spec.user_agent = user_agent;
+    spec.title = (title && title[0]) ? title : url;
+    spec.want_video = (doc_rect.y1 - doc_rect.y0) > 48;
+    spec.fullscreen = false;
+
+    Rect wr = to_qd_rect(r->win_rect);
+    Rect cr = to_qd_rect(r->clip_rect);
+    rec_player_set_clip(r->player, &cr);
+    if (!rec_player_play_stream(r->player, &spec, &wr))
+        return false;
+
+    r->url = au_strndup(url, strlen(url));
+    rec_player_draw(r->player);
     return true;
 }
 
-static bool find_recordilla_on_disk(FSSpec *out)
+void mac_rec_layout(MacRecPlayer *r, AuIRect page_rect, int scroll_x, int scroll_y)
 {
-    if (g_have_cached_spec) {
-        FInfo fi;
-        if (FSpGetFInfo(&g_cached_spec, &fi) == noErr && fi.fdCreator == kRecCreator) {
-            *out = g_cached_spec;
-            return true;
-        }
-        g_have_cached_spec = false;
-    }
-
-    FSSpec found;
-
-    /* 1. Same folder as Milla (and Milla's parent folder) */
-    ProcessSerialNumber cur;
-    if (GetCurrentProcess(&cur) == noErr) {
-        FSSpec self_spec;
-        ProcessInfoRec info;
-        memset(&info, 0, sizeof info);
-        info.processInfoLength = sizeof info;
-        info.processAppSpec = &self_spec;
-        if (GetProcessInformation(&cur, &info) == noErr) {
-            if (scan_dir_for_recordilla(self_spec.vRefNum, self_spec.parID, 1, &found))
-                return cache_found(&found, out);
-            CInfoPBRec pb;
-            memset(&pb, 0, sizeof pb);
-            pb.dirInfo.ioVRefNum = self_spec.vRefNum;
-            pb.dirInfo.ioDrDirID = self_spec.parID;
-            pb.dirInfo.ioFDirIndex = -1;
-            if (PBGetCatInfoSync(&pb) == noErr && pb.dirInfo.ioDrParID != self_spec.parID) {
-                if (scan_dir_for_recordilla(self_spec.vRefNum, pb.dirInfo.ioDrParID, 1, &found))
-                    return cache_found(&found, out);
-            }
-        }
-    }
-
-    /* 2. Milla's download folder (including StuffIt-created subfolders) */
-    short dvref = 0;
-    long ddir = 0;
-    if (g_browser && mac_download_folder(&dvref, &ddir)) {
-        if (scan_dir_for_recordilla(dvref, ddir, 1, &found))
-            return cache_found(&found, out);
-    }
-
-    /* 3. Desktop, boot volume root, and Applications folders */
-    short vref = 0;
-    long dir = 0;
-    if (FindFolder(-32768, 'desk', false, &vref, &dir) == noErr) {
-        if (scan_dir_for_recordilla(vref, dir, 1, &found))
-            return cache_found(&found, out);
-        if (scan_dir_for_recordilla(vref, 2, 0, &found))
-            return cache_found(&found, out);
-        long app_dir = 0;
-        if (find_subdir_id(vref, 2, (const unsigned char *)"\pApplications (Mac OS 9)", &app_dir) &&
-            scan_dir_for_recordilla(vref, app_dir, 1, &found))
-            return cache_found(&found, out);
-        if (find_subdir_id(vref, 2, (const unsigned char *)"\pApplications", &app_dir) &&
-            scan_dir_for_recordilla(vref, app_dir, 1, &found))
-            return cache_found(&found, out);
-    }
-    return false;
-}
-
-static bool ensure_recordilla_running(ProcessSerialNumber *out_psn)
-{
-    if (find_running_recordilla(out_psn))
-        return true;
-
-    FSSpec spec;
-    if (!find_recordilla_on_disk(&spec))
-        return false;
-
-    LaunchParamBlockRec lp;
-    memset(&lp, 0, sizeof lp);
-    lp.launchBlockID = extendedBlock;
-    lp.launchEPBLength = extendedBlockLen;
-    /* launchContinue | launchNoFileFlags (0x0800) | launchDontSwitch (0x0200) */
-    lp.launchControlFlags = (LaunchFlags)(launchContinue | 0x0800 | 0x0200);
-    lp.launchAppSpec = &spec;
-    if (LaunchApplication(&lp) != noErr)
-        return false;
-
-    /* Give Recordilla a brief window to install its Apple Event handlers */
-    unsigned long start = TickCount();
-    while ((TickCount() - start) < 45UL) {
-        EventRecord dummy;
-        (void)EventAvail(0, &dummy);
-    }
-    if (find_running_recordilla(out_psn))
-        return true;
-    *out_psn = lp.launchProcessSN;
-    return true;
-}
-
-static void put_ae_str(AppleEvent *ev, AEKeyword kw, const char *s)
-{
-    if (!s || !s[0])
+    if (!r || !mac_rec_is_active(r))
         return;
-    (void)AEPutParamPtr(ev, kw, typeChar, s, (Size)strlen(s));
+    r->page_rect = page_rect;
+    r->scroll_x = scroll_x;
+    r->scroll_y = scroll_y;
+    compute_rects(r);
 }
 
-bool mac_rec_available(void)
+AuIRect mac_rec_visible_rect(const MacRecPlayer *r)
 {
-    ProcessSerialNumber psn;
-    if (find_running_recordilla(&psn))
-        return true;
-    FSSpec spec;
-    return find_recordilla_on_disk(&spec);
+    if (!r || !mac_rec_is_active(r))
+        return (AuIRect){0, 0, 0, 0};
+    return r->clip_rect;
 }
 
-bool mac_rec_play(const char *url, const char *user_agent, const char *title, bool audio_only)
+bool mac_rec_is_active(const MacRecPlayer *r)
 {
-    if (!url || !url[0])
-        return false;
-
-    /* Deduplicate rapid duplicate JS play() triggers for the same URL. */
-    unsigned long now = TickCount();
-    if (g_last_url[0] && strcmp(g_last_url, url) == 0 && (now - g_last_ticks) < 120UL)
-        return true;
-
-    ProcessSerialNumber psn;
-    if (!ensure_recordilla_running(&psn))
-        return false;
-
-    AEAddressDesc target;
-    if (AECreateDesc(typeProcessSerialNumber, &psn, sizeof psn, &target) != noErr)
-        return false;
-
-    AppleEvent ev, reply;
-    OSErr err = AECreateAppleEvent(kRecAEClass, kRecAEPlay, &target, kAutoGenerateReturnID, kAnyTransactionID, &ev);
-    AEDisposeDesc(&target);
-    if (err != noErr)
-        return false;
-
-    put_ae_str(&ev, keyDirectObject, url);
-    if (user_agent && user_agent[0])
-        put_ae_str(&ev, kRecKeyUserAgent, user_agent);
-    if (title && title[0])
-        put_ae_str(&ev, kRecKeyTitle, title);
-    if (audio_only)
-        put_ae_str(&ev, kRecKeyFlags, "a");
-
-    err = AESend(&ev, &reply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
-    AEDisposeDesc(&ev);
-    if (err != noErr)
-        return false;
-
-    size_t ulen = strlen(url);
-    if (ulen < sizeof g_last_url) {
-        memcpy(g_last_url, url, ulen + 1u);
-        g_last_ticks = now;
-    } else {
-        g_last_url[0] = 0;
-    }
-
-    (void)SetFrontProcess(&psn);
-    return true;
+    return r && r->player && rec_player_is_active(r->player);
 }
 
-void mac_rec_stop(void)
+bool mac_rec_is_fullscreen(const MacRecPlayer *r)
 {
-    g_last_url[0] = 0;
-    ProcessSerialNumber psn;
-    if (!find_running_recordilla(&psn))
-        return;
-    AEAddressDesc target;
-    if (AECreateDesc(typeProcessSerialNumber, &psn, sizeof psn, &target) != noErr)
-        return;
-    AppleEvent ev, reply;
-    if (AECreateAppleEvent(kRecAEClass, kRecAEStop, &target, kAutoGenerateReturnID, kAnyTransactionID, &ev) == noErr) {
-        (void)AESend(&ev, &reply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
-        AEDisposeDesc(&ev);
-    }
-    AEDisposeDesc(&target);
+    return r && r->player && rec_player_is_fullscreen(r->player);
+}
+
+void mac_rec_idle(MacRecPlayer *r)
+{
+    if (r && r->player)
+        rec_player_idle(r->player);
+}
+
+void mac_rec_draw(MacRecPlayer *r)
+{
+    if (r && r->player && rec_player_is_active(r->player))
+        rec_player_draw(r->player);
+}
+
+bool mac_rec_event(MacRecPlayer *r, const EventRecord *ev)
+{
+    if (!r || !r->player || !rec_player_is_active(r->player))
+        return false;
+    return rec_player_event(r->player, ev);
 }

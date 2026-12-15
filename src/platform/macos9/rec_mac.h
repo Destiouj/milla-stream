@@ -1,26 +1,46 @@
-/* Recordilla ('RCDL') Apple Event IPC client for Milla on Mac OS 9.
+/* Embedded in-page Recordilla player for Milla on Mac OS 9.
  *
- * Automatically finds or launches Recordilla and sends 'RCDL'/'PLAY' Apple
- * Events so Milla streams HTTP/HTTPS MP4/M4V/M4A/MOV media natively through
- * Recordilla with zero QuickTime 6, zero H264 Classic, and zero loopback. */
+ * Streams HTTP and HTTPS MP4 (H.264 + AAC), M4V, MOV, M4A (progressive & DASH),
+ * and WebM (Opus) directly inside the BrowserWin's page rect using a 512 KB - 2 MB
+ * RAM sliding window: zero QuickTime 6, zero external window, zero full download. */
 #ifndef AURA_MACOS9_REC_MAC_H
 #define AURA_MACOS9_REC_MAC_H
 
+#include "core/core.h"
+#include "paint/paint.h"
+
+#include <Multiverse.h>
 #include <stdbool.h>
 
-/* True if Recordilla ('RCDL') is currently running or found on disk. */
-bool mac_rec_available(void);
+typedef struct MacRecPlayer MacRecPlayer;
 
-/* True if url is an http:// or https:// MP4/M4V/MOV/M4A stream that
- * Recordilla can play natively (excludes HLS .m3u8, WebM, and MP3/WAV/AIFF). */
+/* Initializes global Recordilla decoder/blit tables once at launch. */
+void mac_rec_init(void);
+/* True when any browser window currently has an actively buffering/playing Recordilla stream. */
+bool mac_rec_any_active(void);
+/* True if url is an http:// or https:// MP4/M4V/MOV/M4A/WebM stream supported natively. */
 bool mac_rec_supports_url(const char *url);
 
-/* Hands off url to Recordilla via 'RCDL'/'PLAY' Apple Event, launching
- * Recordilla automatically if it is installed but not running.
- * Returns false if Recordilla is unavailable or the send failed. */
-bool mac_rec_play(const char *url, const char *user_agent, const char *title, bool audio_only);
+MacRecPlayer *mac_rec_new(WindowPtr win);
+void mac_rec_free(MacRecPlayer *r);
 
-/* Sends 'RCDL'/'STOP' to Recordilla if it is currently running. */
-void mac_rec_stop(void);
+/* Starts live-streaming url directly inside doc_rect (document coordinates). */
+bool mac_rec_play(MacRecPlayer *r, const char *url, const char *user_agent, const char *title, AuIRect doc_rect,
+                  AuIRect page_rect, int scroll_x, int scroll_y);
+/* Stops playback and frees stream buffers/decoders immediately. */
+void mac_rec_stop(MacRecPlayer *r);
+
+/* Updates the embedded player's window rect and page clip after scroll or resize. */
+void mac_rec_layout(MacRecPlayer *r, AuIRect page_rect, int scroll_x, int scroll_y);
+/* Current visible clipped window rect to exclude from BrowserWin's CopyBits. */
+AuIRect mac_rec_visible_rect(const MacRecPlayer *r);
+/* True while a stream is buffering, playing, or showing an error box in the page. */
+bool mac_rec_is_active(const MacRecPlayer *r);
+/* True while the embedded player is currently in fullscreen mode. */
+bool mac_rec_is_fullscreen(const MacRecPlayer *r);
+
+void mac_rec_idle(MacRecPlayer *r);
+void mac_rec_draw(MacRecPlayer *r);
+bool mac_rec_event(MacRecPlayer *r, const EventRecord *ev);
 
 #endif

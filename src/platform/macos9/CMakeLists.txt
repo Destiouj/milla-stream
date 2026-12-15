@@ -36,21 +36,28 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/browser/credits.h)
 configure_file(aura_vers.r.in ${CMAKE_CURRENT_BINARY_DIR}/aura_vers.r @ONLY)
 
+include(${CMAKE_SOURCE_DIR}/third_party/faad2.cmake)
+include(${CMAKE_SOURCE_DIR}/third_party/h264bsd.cmake)
+include(${CMAKE_SOURCE_DIR}/third_party/opus.cmake)
+
 # memcpy and memmove in place of newlib's (fastmem.c). The flags keep the
 # compiler from turning its loops back into calls to memcpy.
 add_library(aura_fastmem OBJECT fastmem.c)
 target_compile_options(aura_fastmem PRIVATE -O2 -fno-builtin -fno-tree-loop-distribute-patterns)
 
 add_application(Milla main.c browserwin.c listwin.c devwin.c sysinfo_mac.c prefswin.c storage.c text.c aboutbox.c contextmenu.c internetconfig.c coro_mac.c platform_mac.c clock_mac.c
-                network.c downloads_mac.c net_ot.c entropy.c blocking_mac.c prefs_blocking.c qt_mac.c rec_mac.c updater_mac.c github_mac.c aura.r aura_icon.r
+                network.c downloads_mac.c net_ot.c entropy.c blocking_mac.c prefs_blocking.c qt_mac.c rec_mac.c updater_mac.c github_mac.c
+                rec/rec_player.c rec/media/mp4_demux.c rec/media/webm_demux.c rec/media/stream_buf.c
+                rec/media/vid_dec.c rec/media/vid_blit.c rec/media/aud_dec.c rec/media/aud_mac.c
+                aura.r aura_icon.r
                 ${CMAKE_CURRENT_BINARY_DIR}/aura_vers.r
                 CREATOR AURA)
 target_sources(Milla PRIVATE $<TARGET_OBJECTS:aura_fastmem>)
-target_include_directories(Milla PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(Milla PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/rec)
 target_compile_options(Milla PRIVATE -O2)
 # The shell's blocks live as long as the application (src/core/core.h, "Zones").
-target_compile_definitions(Milla PRIVATE AU_HEAP_ZONE=1)
-target_link_libraries(Milla aura_engine AppearanceLib OpenTransportLib OpenTptInternetLib ThreadsLib m)
+target_compile_definitions(Milla PRIVATE AU_HEAP_ZONE=1 RECORDILLA_MACOS9=1)
+target_link_libraries(Milla aura_engine rec_faad2 rec_h264bsd rec_opus AppearanceLib OpenTransportLib OpenTptInternetLib ThreadsLib m)
 add_subdirectory(nettest)
 add_subdirectory(jstest)
 add_subdirectory(sea)

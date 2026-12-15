@@ -8,6 +8,7 @@
  * looked up. */
 #include "mac.h"
 #include "qt_mac.h"
+#include "rec_mac.h"
 #include "updater_mac.h"
 #include "github_mac.h"
 
@@ -1296,6 +1297,7 @@ int main(void)
     DrawMenuBar();
     mac_context_init();
     mac_qt_init();
+    mac_rec_init();
 
     SetCursor(*GetCursor(watchCursor));
     g_fonts = au_fontset_new();
@@ -1354,12 +1356,12 @@ int main(void)
         /* A parked script resumes at the next idle pass: a sleep of two
          * ticks after each 100 ms slice was 13% of the time Cloudflare's
          * challenge took (2026-11-19). */
-        if (held || au_browser_ready(g_browser) || mac_qt_any_active())
+        if (held || au_browser_ready(g_browser) || mac_qt_any_active() || mac_rec_any_active())
             sleep = 0;
         EventRecord ev;
         bool got = WaitNextEvent(everyEvent, &ev, sleep, NULL);
         mac_net_event(&ev); /* every event, null events included: entropy */
-        if (got)
+        if (got && !browserwin_handle_rec_event(&ev))
             handle_event(&ev);
         /* Keys queued behind this one (auto-repeat while a page paints
          * slowly) are handled before painting, so their scrolls add up to

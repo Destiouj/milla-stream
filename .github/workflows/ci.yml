@@ -365,7 +365,7 @@ jobs:
             <tr>
               <td valign="top"><b>Milla</b></td>
               <td valign="top">${VERSION}<br><font size="-1">(${SHORT})</font></td>
-              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, low-RAM Light mode, and automatic <b>Recordilla</b> media handoff (with optional QuickTime 6 fallback).</td>
+              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, low-RAM Light mode, and the <b>Recordilla</b> live H.264/AAC/Opus streaming player built directly into the browser (zero QuickTime 6 required).</td>
               <td valign="top" nowrap>
                 <a href="files/Milla-${VERSION}.hqx"><b>Milla-${VERSION}.hqx</b></a> (BinHex)<br>
                 <a href="files/Milla-${VERSION}.sea.bin"><b>Milla-${VERSION}.sea.bin</b></a> (MacBinary)
@@ -387,13 +387,13 @@ jobs:
               <td valign="top">Included with Mac OS 9 (check <i>Applications (Mac OS 9)</i> or <i>Internet Utilities</i>).</td>
             </tr>
             <tr>
-              <td valign="top"><b>2. Milla + Recordilla</b></td>
-              <td valign="top">Web browsing &amp; H.264/AAC video without QuickTime 6</td>
+              <td valign="top"><b>2. Milla</b></td>
+              <td valign="top">Web browsing + built-in H.264/AAC/Opus streaming (zero QuickTime 6)</td>
               <td valign="top">
                 &bull; Mac OS 9.1&ndash;9.2.2 (PowerPC) with Open Transport TCP/IP.<br>
                 &bull; Expand <b>Milla</b> and keep <code>Milla</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
-                &bull; Expand <b>Recordilla</b> into Applications, Desktop, or the same folder as Milla &mdash; Milla finds and launches it automatically for HTTP/HTTPS MP4/M4A video and audio.<br>
-                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) for heavy sites.
+                &bull; Recordilla's live streaming player is built straight into Milla &mdash; HTTP/HTTPS MP4, M4A, and WebM Opus play directly inside the page with no external app or QuickTime 6.<br>
+                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) for heavy sites and video.
               </td>
             </tr>
             <tr>

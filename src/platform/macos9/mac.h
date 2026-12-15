@@ -179,6 +179,8 @@ void mac_save_page(AuBrowserWindow *w);
 /* If the window has a playing QuickTime stream, prompts to save it as a
  * self-contained QuickTime 6 .mov and returns true. */
 bool browserwin_save_stream(AuBrowserWindow *w);
+/* Routes events to any BrowserWin's embedded Recordilla fullscreen window. */
+bool browserwin_handle_rec_event(const EventRecord *ev);
 /* Asks for a file (StandardPutFile, with prompt and the suggested name)
  * and writes text to it, type TEXT, creator AURA. False when cancelled
  * or when writing failed (an alert says so). */
