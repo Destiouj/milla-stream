@@ -37,10 +37,14 @@ static JSValue n_set_timer(JSContext *ctx, JSValueConst this_val, int argc, JSVa
         if (JS_IsException(fn))
             return fn;
     }
-    /* Timers nested more than five deep are clamped to 4 ms. */
+    bool light = js->doc && js->doc->light_mode;
+    /* Timers nested more than five deep are clamped to 4 ms (16 ms in Light mode). */
     uint32_t nesting = js->timer_nesting + 1;
-    if (nesting > 5 && ms < 4)
-        ms = 4;
+    double nest_min = light ? 16.0 : 4.0;
+    if (nesting > 5 && ms < nest_min)
+        ms = nest_min;
+    if (magic && light && ms < 50.0)
+        ms = 50.0;
     if (js->ntimers == js->timers_cap) {
         js->timers_cap = js->timers_cap ? js->timers_cap * 2 : 16;
         js->timers = au_realloc(js->timers, js->timers_cap * sizeof *js->timers);

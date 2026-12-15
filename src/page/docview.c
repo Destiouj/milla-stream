@@ -1060,6 +1060,8 @@ static void view_device(const AuDocView *dv, AuCssDevice *dev)
     dev->height = (float)dv->vh;
     dev->scripting = dv->script && dv->scripting ? 2 : 0;
     dev->dark = dv->dark;
+    dev->reduced_motion = dv->light_mode || dv->flat_render;
+    dev->reduced_transparency = dv->flat_render;
 }
 
 static bool media_matches(const AuDocView *dv, const SheetSrc *s)
@@ -1221,6 +1223,14 @@ DV_ENTRY_VOID(set_light_mode, (AuDocView *dv, bool on), (dv, on))
             dv->doc->light_mode = on;
         if (dv->layout)
             au_layout_set_light_mode(dv->layout, on);
+        if (dv->resolver) {
+            AuCssDevice dev;
+            view_device(dv, &dev);
+            au_css_resolver_set_device(dv->resolver, &dev);
+            dv->style_all = true;
+        }
+        if (dv->script)
+            au_docscript_media_changed(dv->script);
     }
     au_frames_settings_changed(dv);
 }
@@ -1231,6 +1241,14 @@ DV_ENTRY_VOID(set_flat_render, (AuDocView *dv, bool on), (dv, on))
         dv->flat_render = on;
         if (dv->layout)
             au_layout_set_flat_render(dv->layout, on);
+        if (dv->resolver) {
+            AuCssDevice dev;
+            view_device(dv, &dev);
+            au_css_resolver_set_device(dv->resolver, &dev);
+            dv->style_all = true;
+        }
+        if (dv->script)
+            au_docscript_media_changed(dv->script);
     }
     au_frames_settings_changed(dv);
 }
@@ -2832,18 +2850,32 @@ DV_ENTRY(bool, mouse, (AuDocView * dv, const AuEvent *ev), (dv, ev))
         static const char *const types[] = {"mousemove", "mousedown", "mouseup"};
         int t = ev->type == AU_EVENT_MOUSE_MOVE ? 0 : ev->type == AU_EVENT_MOUSE_DOWN ? 1 : ev->type == AU_EVENT_MOUSE_UP ? 2 : -1;
         if (t >= 0) {
-            AuElement *target = r.element;
-            if (target)
-                au_node_ref(&target->node);
-            if (t == 0 && target != dv->hover)
-                au_docscript_hover(dv->script, dv->hover, target, ev->x - dv->scroll_x, ev->y - dv->scroll_y);
-            if (dv->script && au_dv_alive(dv, target))
-                au_docscript_mouse(dv->script, ev, target, types[t], ev->x - dv->scroll_x, ev->y - dv->scroll_y);
-            if (target)
-                au_node_unref(&target->node);
-            if (!dv->doc)
-                return true;
-            au_docview_hit_test(dv, ev->x, ev->y, &r);
+            bool skip_move = false;
+            if (t == 0 && dv->light_mode && r.element == dv->hover && !dv->active) {
+                double now = au_dv_now(dv);
+                if (dv->last_mouse_js_ms > 0 && now - dv->last_mouse_js_ms < 50.0)
+                    skip_move = true;
+                else
+                    dv->last_mouse_js_ms = now;
+            }
+            if (!skip_move) {
+                AuElement *target = r.element;
+                if (target)
+                    au_node_ref(&target->node);
+                bool dirty_before = dv->tree_dirty || dv->restyle_needed || dv->struct_changed;
+                if (t == 0 && target != dv->hover)
+                    au_docscript_hover(dv->script, dv->hover, target, ev->x - dv->scroll_x, ev->y - dv->scroll_y);
+                if (dv->script && au_dv_alive(dv, target))
+                    au_docscript_mouse(dv->script, ev, target, types[t], ev->x - dv->scroll_x, ev->y - dv->scroll_y);
+                bool alive = au_dv_alive(dv, target);
+                if (target)
+                    au_node_unref(&target->node);
+                if (!dv->doc)
+                    return true;
+                if (!dv->light_mode || t != 0 || dirty_before || !alive || dv->tree_dirty || dv->restyle_needed ||
+                    dv->struct_changed)
+                    au_docview_hit_test(dv, ev->x, ev->y, &r);
+            }
         }
     }
     bool used = false;
@@ -3431,6 +3463,8 @@ int au_dv_sheet_text(AuDocView *dv, AuElement *el, AuBuf *text, AuBuf *url)
 
 void au_dv_sheet_set_text(AuDocView *dv, AuElement *el, const char *text, size_t len)
 {
+    if (dv->no_author_css)
+        return;
     SheetSrc *s = sheet_of(dv, el);
     if (!s || (!s->text && !s->sheet && !s->om_sheet))
         return;
@@ -3492,6 +3526,8 @@ static void constructed_changed(AuDocView *dv, uint32_t id)
 void au_dv_sheet_construct(AuDocView *dv, uint32_t id, const char *text, size_t len, const char *media,
                            int disabled)
 {
+    if (dv->no_author_css)
+        return;
     ConstructedSheet *c = au_dv_constructed(dv, id);
     if (!c) {
         if (!text)

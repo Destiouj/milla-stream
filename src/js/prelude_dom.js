@@ -534,7 +534,16 @@ defProps(EP, {
 
 /* ---------------- dataset ---------------- */
 
-const dataName = (p) => 'data-' + p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+const dataNameCache = new Map();
+const dataName = (p) => {
+    if (N.lightMode()) {
+        const c = dataNameCache.get(p);
+        if (c !== undefined) return c;
+    }
+    const d = 'data-' + p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+    if (N.lightMode() && dataNameCache.size < 512) dataNameCache.set(p, d);
+    return d;
+};
 const camel = (s) => s.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
 class DOMStringMap { constructor() { throw new TypeError('Illegal constructor'); } }
 tag(DOMStringMap);
@@ -584,11 +593,17 @@ function cssKnown(name) {
     if (!knownProps) knownProps = new Set(N.cssPropertyNames().concat(N.cssPropertyNames(true), shorthands, ['float']));
     return knownProps.has(name) || name.startsWith('--') || name.startsWith('-webkit-');
 }
+const dashedCache = new Map();
 const dashed = (p) => {
     if (p === 'cssFloat') return 'float';
     if (p.startsWith('--')) return p;
+    if (N.lightMode()) {
+        const c = dashedCache.get(p);
+        if (c !== undefined) return c;
+    }
     let d = p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
     if (/^(webkit|moz|ms|o)-/.test(d)) d = '-' + d;
+    if (N.lightMode() && dashedCache.size < 512) dashedCache.set(p, d);
     return d;
 };
 class CSSStyleDeclaration {

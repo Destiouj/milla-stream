@@ -99,7 +99,8 @@ defProps(WP, {
     captureEvents() {}, releaseEvents() {},
     requestIdleCallback(cb, opts) {
         if (typeof cb !== 'function') throw new TypeError('requestIdleCallback: callback is not a function');
-        return N.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), 1);
+        const delay = N.lightMode() ? (opts && +opts.timeout > 0 ? Math.min(+opts.timeout, 150) : 150) : 1;
+        return N.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), delay);
     },
     cancelIdleCallback(id) { N.clearTimer(id >>> 0); },
 });
@@ -169,9 +170,18 @@ function navigateTo(url, replace) {
     }
     if (replace) N.navigateReplace(abs); else N.navigate(abs);
 }
+let locCacheStr = null, locCacheUrl = null;
+function locUrl() {
+    const s = N.docUrl(0);
+    if (N.lightMode() && s === locCacheStr && locCacheUrl) return locCacheUrl;
+    const u = new URL(s);
+    locCacheStr = s;
+    locCacheUrl = u;
+    return u;
+}
 for (const k of urlPartNames) {
     Object.defineProperty(Location.prototype, k, {
-        get() { return new URL(N.docUrl(0))[k]; },
+        get() { return locUrl()[k]; },
         set(v) {
             if (k === 'origin') return;
             const u = new URL(N.docUrl(0));

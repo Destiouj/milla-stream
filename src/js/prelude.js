@@ -32,6 +32,8 @@ const tag = (C, name) =>
     Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name || C.name, configurable: true });
 const isNode = doc ? (v) => v !== null && typeof v === 'object' && N.is(v, 0) : () => false;
 const isElement = doc ? (v) => v !== null && typeof v === 'object' && N.is(v, 1) : () => false;
+const isLightMode = () => !!(N.lightMode && N.lightMode());
+const seenEventTypes = new Set();
 const str = (v) => (typeof v === 'string' ? v : String(v));
 const domErr = (msg, name) => new DOMException(msg, name);
 const timeOriginNow = N.now();
@@ -464,6 +466,7 @@ defProps(ET, {
             !!doc && (target === G || target === doc || target === doc.documentElement || target === doc.body);
         const entry = { callback, capture: o.capture, once: !!o.once, passive, removed: false };
         list.push(entry);
+        seenEventTypes.add(type);
         if (o.signal) o.signal.addEventListener('abort', () => target.removeEventListener(type, callback, o.capture));
     },
     removeEventListener(type, callback, options) {
@@ -576,6 +579,13 @@ function invoke(item, event, phase) {
 
 function dispatch(target, event, override) {
     const e = event[S.ev];
+    if (isLightMode() && !seenEventTypes.has(e.type) &&
+        (e.type === 'pointermove' || e.type === 'pointerover' || e.type === 'pointerout' ||
+         e.type === 'pointerenter' || e.type === 'pointerleave' ||
+         e.type === 'transitionend' || e.type === 'animationend')) {
+        e.target = target;
+        return !e.canceled;
+    }
     e.dispatching = true;
     const path = [];
     const firstTarget = target;
@@ -671,6 +681,7 @@ function ensureHandlerEntry(t, type, front) {
         const entry = { callback: null, capture: false, once: false, passive: false, removed: false, handler: true };
         if (front) list.unshift(entry); else list.push(entry);
     }
+    seenEventTypes.add(type);
 }
 
 /* The attribute node for a handler: the element itself, or the body for

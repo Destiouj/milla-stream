@@ -251,7 +251,26 @@ static JSValue s_text_content(JSContext *ctx, JSValueConst this_val, JSValueCons
     if (!JS_IsNull(val) && !s)
         return JS_EXCEPTION;
     if (is_chardata(n)) {
-        au_text_set((AuText *)n, s ? s : "", len);
+        AuText *tx = (AuText *)n;
+        const char *ns = s ? s : "";
+        if (!(n->doc && n->doc->light_mode && js->observers == 0 && tx->len == len &&
+              (len == 0 || memcmp(tx->data, ns, len) == 0)))
+            au_text_set(tx, ns, len);
+    } else if (n->doc && n->doc->light_mode && js->observers == 0 && js->ce_defs == 0 && js->live_ranges == 0 &&
+               n->first_child == n->last_child) {
+        if (len == 0) {
+            if (n->first_child)
+                remove_all_children(n);
+        } else if (n->first_child && n->first_child->type == AU_NODE_TEXT) {
+            AuText *tx = (AuText *)n->first_child;
+            if (tx->len != len || memcmp(tx->data, s, len) != 0)
+                au_text_set(tx, s, len);
+        } else {
+            remove_all_children(n);
+            AuNode *t = au_text_new(n->doc, s, len);
+            au_node_append(n, t);
+            au_node_unref(t);
+        }
     } else {
         remove_all_children(n);
         if (len) {
@@ -282,7 +301,11 @@ static JSValue s_node_value(JSContext *ctx, JSValueConst this_val, JSValueConst 
     char *s = JS_IsNull(val) ? NULL : arg_str(ctx, val, &len);
     if (!JS_IsNull(val) && !s)
         return JS_EXCEPTION;
-    au_text_set((AuText *)n, s ? s : "", len);
+    AuText *tx = (AuText *)n;
+    const char *ns = s ? s : "";
+    if (!(n->doc && n->doc->light_mode && js->observers == 0 && tx->len == len &&
+          (len == 0 || memcmp(tx->data, ns, len) == 0)))
+        au_text_set(tx, ns, len);
     au_free(s);
     return JS_UNDEFINED;
 }
@@ -884,6 +907,13 @@ static JSValue m_set_attribute(JSContext *ctx, JSValueConst this_val, int argc, 
     char *v = arg_str(ctx, argv[1], &len);
     if (!a || !v)
         return JS_EXCEPTION;
+    if (e->node.doc && e->node.doc->light_mode && js->observers == 0 && js->ce_defs == 0) {
+        const AuAttr *cur = au_element_attr(e, a);
+        if (cur && cur->len == len && (len == 0 || memcmp(cur->value, v, len) == 0)) {
+            au_free(v);
+            return JS_UNDEFINED;
+        }
+    }
     au_element_set_attr(e, a, v, len);
     au_free(v);
     js_ce_flush(js);

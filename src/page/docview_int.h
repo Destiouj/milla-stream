@@ -154,6 +154,7 @@ struct AuDocView {
     float last_w, last_h;
     AuElement *hover, *active;
     char *hover_link; /* the URL of the link under the pointer, from au_alloc; NULL for none (au_dv_clear_hover_link) */
+    double last_mouse_js_ms; /* last JS mousemove dispatch time (Light mode throttle) */
     uint32_t scanned_nodes;
     size_t hidden_image_budget; /* the image budget to return to when shown again (au_docview_set_hidden); 0 while shown */
     struct AuSurface *canvas_expanded; /* a compact image expanded for drawImage (au_dv_canvas_image) */

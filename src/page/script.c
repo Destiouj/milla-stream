@@ -74,6 +74,7 @@ struct AuDocScript {
     uint32_t perf_frozen0; /* the view's frozen_ms then: time parked is not script time */
     double park_layout_at; /* when h_yield last laid the document out */
     double park_layout_cost; /* how long that took, ms */
+    double last_raf_ms;      /* when au_js_run_frame last ran (Light mode pacing) */
     char perf_label[72]; /* the script it ran, for the slow task list */
     char *nav_url;
     bool nav_new_tab;
@@ -1611,8 +1612,12 @@ bool au_docscript_run(AuDocScript *s, uint32_t budget_ms)
         ran = true;
     PART("tasks and timers");
     if (au_js_wants_frame(s->js)) {
-        au_js_run_frame(s->js);
-        ran = true;
+        double now = au_dv_now(s->dv);
+        if (!s->dv->light_mode || s->last_raf_ms == 0 || now - s->last_raf_ms >= 100.0) {
+            s->last_raf_ms = now;
+            au_js_run_frame(s->js);
+            ran = true;
+        }
     }
     PART("animation frame callbacks");
     /* The document's workers, a slice each in turn. */
@@ -1694,7 +1699,15 @@ uint32_t au_docscript_due(AuDocScript *s)
     if (s->resize_pending || s->scroll_pending || s->media_pending || au_js_has_tasks(s->js) ||
         au_js_workers_busy(s->js))
         return 0;
-    uint32_t due = au_js_wants_frame(s->js) ? 16 : UINT32_MAX;
+    uint32_t due = UINT32_MAX;
+    if (au_js_wants_frame(s->js)) {
+        if (s->dv->light_mode) {
+            double rem = s->last_raf_ms == 0 ? 16.0 : (s->last_raf_ms + 100.0) - au_dv_now(s->dv);
+            due = rem <= 0 ? 0 : rem >= 100.0 ? 100u : (uint32_t)rem;
+        } else {
+            due = 16;
+        }
+    }
     double t = au_js_next_timer(s->js);
     if (t >= 0) {
         double d = t - au_dv_now(s->dv);

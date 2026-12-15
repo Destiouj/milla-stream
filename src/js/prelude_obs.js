@@ -863,7 +863,17 @@ function scheduleObservation() {
     observationScheduled = true;
     N.requestAnimationFrame(() => { observationScheduled = false; P.layoutDone(); });
 }
+let lastObsRun = -1;
 P.layoutDone = function () {
+    if (!ioList.size && !roList.size) return;
+    if (N.lightMode()) {
+        const now = N.now();
+        if (lastObsRun >= 0 && now - lastObsRun < 90) {
+            scheduleObservation();
+            return;
+        }
+        lastObsRun = now;
+    }
     runIntersections();
     observeResizes();
 };
@@ -948,14 +958,19 @@ P.fireMouse = function (target, type, x, y, button, mods, detail, related) {
     const init = Object.assign({ bubbles: !noBubble, cancelable: !noBubble, composed: !noBubble, view: G, detail,
         clientX: x, clientY: y, screenX: x, screenY: y, button, buttons: buttonsDown, relatedTarget: related }, modsOf(mods));
     if (pointerOf[type]) {
-        const t = firePointer(target, type, init, before);
-        if (!t) return true;
-        target = t;
-        if (preventMouse && (type === 'mousedown' || type === 'mousemove' || type === 'mouseup')) {
+        const skipPtr = N.lightMode() && !captureTarget && !pointerCaptures.size &&
+            (type === 'mousemove' || type === 'mouseover' || type === 'mouseout') &&
+            !seenEventTypes.has(pointerOf[type]);
+        if (!skipPtr) {
+            const t = firePointer(target, type, init, before);
+            if (!t) return true;
+            target = t;
+            if (preventMouse && (type === 'mousedown' || type === 'mousemove' || type === 'mouseup')) {
+                if (type === 'mouseup' && buttonsDown === 0) preventMouse = false;
+                return true; /* not fired; the view's default action still happens */
+            }
             if (type === 'mouseup' && buttonsDown === 0) preventMouse = false;
-            return true; /* not fired; the view's default action still happens */
         }
-        if (type === 'mouseup' && buttonsDown === 0) preventMouse = false;
     }
     if (type === 'click' || type === 'auxclick' || type === 'contextmenu') {
         const ev = new PointerEvent(type, Object.assign(init, { pointerId: 1, pointerType: 'mouse', isPrimary: true }));

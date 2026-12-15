@@ -141,6 +141,14 @@ static void decls_write(AuElement *e, const DeclList *l)
             au_buf_putc(&b, ' ');
         au_buf_printf(&b, "%s: %s%s;", l->d[i].name, l->d[i].value, l->d[i].important ? " !important" : "");
     }
+    if (e->node.doc && e->node.doc->light_mode) {
+        const AuAttr *old = au_element_attr(e, AU_ATOM_style);
+        if ((!old && b.len == 0) ||
+            (old && old->len == b.len && (b.len == 0 || memcmp(old->value, b.data, b.len) == 0))) {
+            au_buf_free(&b);
+            return;
+        }
+    }
     au_element_set_attr(e, AU_ATOM_style, b.data ? b.data : "", b.len);
     au_buf_free(&b);
 }
@@ -202,6 +210,15 @@ static JSValue n_style_set(JSContext *ctx, JSValueConst this_val, int argc, JSVa
         return JS_EXCEPTION;
     }
     bool imp = prio && au_ieq(prio, strlen(prio), "important", 9);
+    if (vl == 0 && e->node.doc && e->node.doc->light_mode) {
+        const AuAttr *sa = au_element_attr(e, AU_ATOM_style);
+        if (!sa || sa->len == 0) {
+            au_free(prop);
+            au_free(val);
+            au_free(prio);
+            return JS_UNDEFINED;
+        }
+    }
     DeclList cur = {0}, add = {0};
     decls_of_element(&cur, e);
     if (vl == 0) {
