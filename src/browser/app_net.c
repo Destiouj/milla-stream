@@ -185,8 +185,9 @@ static void apply_prefs(AuApp *a)
             au_disk_cache_storage(a->disk, &st);
             au_cache_set_storage(a->cache, &st);
             /* The disk has every stored body: memory keeps the last
-             * megabyte used instead of the whole memory cache budget. */
-            au_cache_set_resident(a->cache, 1024u * 1024u);
+             * megabyte used (256 KB in Light mode) instead of the whole
+             * memory cache budget. */
+            au_cache_set_resident(a->cache, p->light_mode ? (256u * 1024u) : (1024u * 1024u));
         } else {
             au_cache_set_storage(a->cache, NULL);
         }

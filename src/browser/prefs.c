@@ -43,7 +43,6 @@ static const Key keys[] = {
     B("general.light_mode", light_mode),
     B("perf.flat_render", flat_render),
     B("perf.no_author_css", no_author_css),
-    B("perf.skip_ssr_js", skip_ssr_js),
     S("fonts.serif", font_serif),
     S("fonts.sans_serif", font_sans),
     S("fonts.monospace", font_mono),
@@ -141,7 +140,6 @@ void au_prefs_init(AuPrefs *p)
     p->light_mode = false;
     p->flat_render = false;
     p->no_author_css = false;
-    p->skip_ssr_js = false;
     au_prefs_set_str(&p->search_template, "https://html.duckduckgo.com/html/?q=%s");
     au_prefs_set_str(&p->font_serif, "Times New Roman");
     au_prefs_set_str(&p->font_sans, "Helvetica");

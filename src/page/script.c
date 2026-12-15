@@ -1059,13 +1059,6 @@ static void run_deferred(AuDocScript *s)
         if (au_dv_sheets_block_scripts(s->dv))
             return;
         PendingScript *p = s->defer;
-        if (p->kind == AU_JS_SCRIPT_IMPORTMAP) {
-            s->defer = p->next;
-            if (ensure_js(s))
-                au_js_add_import_map(s->js, p->text ? p->text : "", p->len);
-            free_pending(p);
-            continue;
-        }
         if (p->kind == AU_JS_SCRIPT_MODULE) {
             s->defer_module_running = true;
             start_module(s, p);
@@ -1152,7 +1145,7 @@ void au_docscript_free(AuDocScript *s)
     au_free(s);
 }
 
-static bool skip_ssr_tracker_url(const char *url)
+static bool light_skip_tracker_url(const char *url)
 {
     if (!url || !*url)
         return false;
@@ -1162,40 +1155,7 @@ static bool skip_ssr_tracker_url(const char *url)
            strstr(url, "browser-intake-datadoghq") != NULL || strstr(url, "cdn.segment.com/") != NULL ||
            strstr(url, "clarity.ms/") != NULL || strstr(url, "js-agent.newrelic.com/") != NULL ||
            strstr(url, "fullstory.com/") != NULL || strstr(url, "cdn.mxpnl.com/") != NULL ||
-           strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "cdn.cookielaw.org/") != NULL ||
-           strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "sdk.privacy-center.org/") != NULL ||
-           strstr(url, "quantserve.com/") != NULL;
-}
-
-/* True when the server already rendered a substantial SSR app container
- * (e.g. GitHub <react-app data-ssr="true"> with repo files, code, or releases).
- * False on login forms, Pronote, Spotify, and client-only SPAs. */
-static bool doc_has_ssr_app(const AuDocument *doc)
-{
-    if (!doc)
-        return false;
-    AuAtom tag_react_app = au_atom_lookup("react-app", 9);
-    if (!tag_react_app)
-        return false;
-    AuAtom attr_ssr = au_atom_lookup("data-ssr", 8);
-    if (!attr_ssr)
-        return false;
-    for (AuNode *n = doc->node.first_child; n; n = au_node_next(n, &doc->node)) {
-        if (n->type != AU_NODE_ELEMENT)
-            continue;
-        const AuElement *el = (const AuElement *)n;
-        if (el->ns != AU_NS_HTML || el->tag != tag_react_app)
-            continue;
-        const char *ssr = au_element_get_attr(el, attr_ssr);
-        if (!ssr || strcmp(ssr, "true") != 0)
-            continue;
-        int elems = 0;
-        for (AuNode *c = n->first_child; c; c = au_node_next(c, n)) {
-            if (c->type == AU_NODE_ELEMENT && ++elems >= 10)
-                return true;
-        }
-    }
-    return false;
+           strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "quantserve.com/") != NULL;
 }
 
 void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
@@ -1205,27 +1165,8 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
     if (kind == AU_JS_SCRIPT_NONE)
         return;
     const char *src = attr(el, "src");
-    if (s->dv->skip_ssr_js && src && skip_ssr_tracker_url(src))
+    if (s->dv->light_mode && src && light_skip_tracker_url(src))
         return;
-    if (s->dv->skip_ssr_js && !s->js &&
-        (kind == AU_JS_SCRIPT_IMPORTMAP || (kind == AU_JS_SCRIPT_MODULE && !attr(el, "async")))) {
-        /* Defer starting QuickJS until parse_done checks whether the page is
-         * already server-side rendered (avoids booting QuickJS on GitHub repos). */
-        PendingScript *p = new_pending(el, kind);
-        if (kind == AU_JS_SCRIPT_IMPORTMAP || !src) {
-            p->text = script_text(el, &p->len);
-        } else if (!fetch_script(s, p, src)) {
-            free_pending(p);
-            return;
-        }
-        p->ready = true;
-        if (s->defer_tail)
-            s->defer_tail->next = p;
-        else
-            s->defer = p;
-        s->defer_tail = p;
-        return;
-    }
     if (!ensure_js(s))
         return;
     enter(s);
@@ -1249,7 +1190,7 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
                 start_module(s, p);
                 free_pending(p);
             } else {
-                if (s->dv->light_mode && !s->dv->skip_ssr_js && p->url)
+                if (s->dv->light_mode && p->url)
                     au_js_prefetch_module(s->js, p->url);
                 if (s->defer_tail)
                     s->defer_tail->next = p;
@@ -1298,28 +1239,6 @@ void au_docscript_parse_done(AuDocScript *s)
     if (!s->js && !s->dv->scripting) {
         s->content_loaded = true; /* a window only: no handlers of its own run */
         return;
-    }
-    if (s->dv->skip_ssr_js && s->defer && doc_has_ssr_app(s->doc)) {
-        PendingScript **pp = &s->defer;
-        s->defer_tail = NULL;
-        while (*pp) {
-            PendingScript *p = *pp;
-            if (p->kind == AU_JS_SCRIPT_MODULE || p->kind == AU_JS_SCRIPT_IMPORTMAP) {
-                *pp = p->next;
-                free_pending(p);
-            } else {
-                s->defer_tail = p;
-                pp = &p->next;
-            }
-        }
-        if (!s->js && !s->defer) {
-            s->content_loaded = true;
-            return;
-        }
-    }
-    if (!s->js && s->defer) {
-        if (!ensure_js(s))
-            return;
     }
     if (!s->js) {
         /* Start the runtime only when an event handler attribute needs

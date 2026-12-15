@@ -165,9 +165,9 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
     D_TEXT(BLOCK_DENY, BLOCKING, "blocking.block", "Always block:", block_deny),
     /* Performance */
     D_CHECK(LIGHT_MODE, PERFORMANCE, "general.light_mode",
-            "Light mode (faster DOM/JS engine, paced timers, lazy images)", light_mode),
+            "Light mode (low RAM, faster DOM/JS engine, lazy images)", light_mode),
     D_NOTE(LIGHT_MODE_NOTE, PERFORMANCE,
-           "Paces rAF/setInterval/idle callbacks, skips no-op DOM/style/pointer work, advertises reduced-motion, defers lazy images and off-screen frames, and skips web fonts/shadows/animations."),
+           "Cuts RAM (no back-forward page cache, 2 MB RAM cache, 16-bit images, tighter JS GC & CSS packing), paces timers/rAF, skips tracker scripts, web fonts, shadows and animations."),
     D_CHECK(FLAT_RENDER, PERFORMANCE, "perf.flat_render",
             "Fast flat rendering (ignore looks: no rounded corners or effects)", flat_render),
     D_NOTE(FLAT_RENDER_NOTE, PERFORMANCE,
@@ -176,10 +176,6 @@ static const AuPrefDesc descs[AU_PREF_COUNT] = {
             "Minimal CSS (skip page & JS stylesheets, plain HTML - fastest)", no_author_css),
     D_NOTE(NO_AUTHOR_CSS_NOTE, PERFORMANCE,
            "Skips downloading and parsing external, inline, and JS-injected stylesheets (<link>, <style>, CSSStyleSheet). Pages look plain but heavy sites load and scroll fastest."),
-    D_CHECK(SKIP_SSR_JS, PERFORMANCE, "perf.skip_ssr_js",
-            "Skip heavy JS hydration on server-rendered pages (fast GitHub)", skip_ssr_js),
-    D_NOTE(SKIP_SSR_JS_NOTE, PERFORMANCE,
-           "Skips multi-MB React/SPA hydration modules when the server already sent full HTML (GitHub repos, files, releases) and skips analytics scripts. Login and dynamic web apps still run JS."),
 };
 
 static const char *const section_titles[AU_PREF_SECTION_COUNT] = {

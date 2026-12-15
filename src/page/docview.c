@@ -1263,12 +1263,6 @@ DV_ENTRY_VOID(set_no_author_css, (AuDocView *dv, bool on), (dv, on))
     au_frames_settings_changed(dv);
 }
 
-DV_ENTRY_VOID(set_skip_ssr_js, (AuDocView *dv, bool on), (dv, on))
-{
-    dv->skip_ssr_js = on;
-    au_frames_settings_changed(dv);
-}
-
 DV_ENTRY_VOID(resource_head,
               (AuDocView * dv, uint32_t id, int status, const char *status_text, const char *final_url,
                const char *const *headers, size_t nheaders),
@@ -2356,8 +2350,13 @@ static void pack_when_quiet(AuDocView *dv)
         return;
     }
     dv->pack_passes++;
-    if (dv->cb.now_ms ? t - dv->pack_since >= SHEET_QUIET_MS : dv->pack_passes >= SHEET_QUIET_PASSES)
-        au_docview_pack_sheets(dv);
+    uint32_t quiet_ms = dv->light_mode ? 500u : SHEET_QUIET_MS;
+    uint32_t quiet_passes = dv->light_mode ? 8u : SHEET_QUIET_PASSES;
+    if (dv->cb.now_ms ? t - dv->pack_since >= quiet_ms : dv->pack_passes >= quiet_passes) {
+        int n = dv->light_mode ? 4 : 1;
+        for (int i = 0; i < n && au_docview_pack_sheets(dv); i++)
+            ;
+    }
 }
 
 /* Container queries and container units read the sizes of the last

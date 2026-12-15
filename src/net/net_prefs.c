@@ -30,5 +30,10 @@ void au_net_apply_prefs(AuNet *net, const AuPrefs *p)
 
 size_t au_net_cache_bytes_from_prefs(const AuPrefs *p)
 {
-    return p->memory_cache_kb > 0 ? (size_t)p->memory_cache_kb * 1024 : 0;
+    if (p->memory_cache_kb <= 0)
+        return 0;
+    size_t kb = (size_t)p->memory_cache_kb;
+    if (p->light_mode && kb > 2048)
+        kb = 2048;
+    return kb * 1024;
 }

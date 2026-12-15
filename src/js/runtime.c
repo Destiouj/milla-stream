@@ -39,8 +39,11 @@
 static void gc_pressure(AuJs *js, size_t more)
 {
     size_t limit = js->settings.memory_limit;
-    if (!js->gc_force_at || js->live_bytes < limit / 4 * 3)
-        js->gc_force_at = limit / 8 * 7;
+    bool light = js->doc && js->doc->light_mode;
+    size_t reset_at = light ? limit / 2 : limit / 4 * 3;
+    size_t force_at = light ? limit / 8 * 5 : limit / 8 * 7;
+    if (!js->gc_force_at || js->live_bytes < reset_at)
+        js->gc_force_at = force_at;
     if (js->live_bytes + more <= js->gc_force_at || !js->rt)
         return;
     size_t gap = limit > js->live_bytes ? limit - js->live_bytes : 0;
@@ -1370,24 +1373,26 @@ void js_code_expire(AuJs *js)
      * saves a compile: YouTube's 9.8 MB bundle left its outer function
      * (1.2 MB) in the kept script while the page, never idle for 20
      * seconds, ran into its limit. */
-    bool tight = r->live_bytes > r->settings.memory_limit / 4 * 3;
+    bool light = r->doc && r->doc->light_mode;
+    bool tight = r->live_bytes > (light ? r->settings.memory_limit / 2 : r->settings.memory_limit / 4 * 3);
+    double expire_ms = light ? 2000 : 20000;
     double now = -1;
     for (size_t i = 0; i < JS_COUNTOF(r->code); i++) {
         if (!r->code[i].url)
             continue;
         if (now < 0)
             now = js_now(r);
-        if (tight || now - r->code[i].when >= 20000)
+        if (tight || now - r->code[i].when >= expire_ms)
             code_drop(&r->code[i]);
     }
     /* Source text not read for one pass is packed on the next, so a
      * script's text is deflated 5 to 10 seconds after it last ran
-     * through toString (or was compiled). */
+     * through toString (or was compiled), or 1 to 2 seconds in Light mode. */
     if (now < 0)
         now = js_now(r);
     if (now >= r->next_pack) {
-        r->next_pack = now + JS_PACK_MS;
-        JS_PackSourceTexts(r->rt, 4096);
+        r->next_pack = now + (light ? 1000 : JS_PACK_MS);
+        JS_PackSourceTexts(r->rt, light ? 1024 : 4096);
     }
 }
 

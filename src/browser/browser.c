@@ -503,7 +503,7 @@ bool au_browser_evict_document(AuBrowser *b)
 
 void au_browser_trim_documents(AuBrowser *b)
 {
-    size_t budget = (size_t)b->prefs.document_cache_kb * 1024, total;
+    size_t budget = b->prefs.light_mode ? 0 : (size_t)b->prefs.document_cache_kb * 1024, total;
     while (au_browser_kept_documents(b, &total) && total > budget)
         if (!au_browser_evict_document(b))
             break;
@@ -598,13 +598,19 @@ bool au_browser_memory_pressure(AuBrowser *b, uint32_t free_kb)
     const AuPrefs *p = &b->prefs;
     if (!p->unload_tabs)
         return false;
-    if (free_kb < (uint32_t)p->unload_free_kb)
+    uint32_t low_kb = (uint32_t)p->unload_free_kb;
+    if (p->light_mode && low_kb < 24576u)
+        low_kb = 24576u;
+    if (free_kb < low_kb)
         return au_browser_evict_document(b) || au_browser_unload_lru(b);
     if (p->unload_idle_minutes > 0 && free_kb < (uint32_t)p->unload_idle_kb) {
+        uint32_t mins = (uint32_t)p->unload_idle_minutes;
+        if (p->light_mode && mins > 1)
+            mins = mins / 2;
         AuBrowserWindow *w;
         int i;
         uint32_t age;
-        if (lru_tab(b, &w, &i, &age) && age / 60000u >= (uint32_t)p->unload_idle_minutes) {
+        if (lru_tab(b, &w, &i, &age) && age / 60000u >= mins) {
             unload_tab(w, i);
             b->unloaded_count++;
             return true;

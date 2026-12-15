@@ -14,9 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#define DL_WRITE_BUF 32768u
+
 typedef struct DlFile {
     short ref;
     short vref;
+    size_t blen;
+    uint8_t buf[DL_WRITE_BUF];
 } DlFile;
 
 static bool folder_dir(const FSSpec *spec, short *vref, long *dir)
@@ -118,23 +122,60 @@ static void *f_open(void *ctx, AuDownload *d, bool restart, int64_t *existing, c
         return NULL;
     }
     DlFile *f = au_calloc(sizeof *f);
+    if (!f) {
+        FSClose(ref);
+        *error = au_strndup("Out of memory", 13);
+        return NULL;
+    }
     f->ref = ref;
     f->vref = vref;
     *existing = eof;
     return f;
 }
 
+static bool flush_dl(DlFile *f, char **error)
+{
+    if (!f->blen)
+        return true;
+    long count = (long)f->blen;
+    OSErr err = FSWrite(f->ref, &count, f->buf);
+    if (err == noErr && count != (long)f->blen)
+        err = dskFulErr;
+    f->blen = 0;
+    if (err != noErr) {
+        if (error)
+            *error = err_text("Cannot write the file", err);
+        return false;
+    }
+    return true;
+}
+
 static bool f_write(void *ctx, void *file, const void *bytes, size_t len, char **error)
 {
     (void)ctx;
     DlFile *f = file;
-    long count = (long)len;
-    OSErr err = FSWrite(f->ref, &count, bytes);
-    if (err == noErr && count != (long)len)
-        err = dskFulErr;
-    if (err != noErr) {
-        *error = err_text("Cannot write the file", err);
-        return false;
+    const uint8_t *p = bytes;
+    while (len > 0) {
+        if (f->blen == 0 && len >= sizeof f->buf) {
+            long count = (long)len;
+            OSErr err = FSWrite(f->ref, &count, p);
+            if (err == noErr && count != (long)len)
+                err = dskFulErr;
+            if (err != noErr) {
+                if (error)
+                    *error = err_text("Cannot write the file", err);
+                return false;
+            }
+            return true;
+        }
+        size_t room = sizeof f->buf - f->blen;
+        size_t take = len < room ? len : room;
+        memcpy(f->buf + f->blen, p, take);
+        f->blen += take;
+        p += take;
+        len -= take;
+        if (f->blen == sizeof f->buf && !flush_dl(f, error))
+            return false;
     }
     return true;
 }
@@ -188,10 +229,13 @@ static bool f_close(void *ctx, void *file, AuDownload *d, bool complete, char **
 {
     (void)ctx;
     DlFile *f = file;
+    bool flushed = flush_dl(f, complete ? error : NULL);
     OSErr err = FSClose(f->ref);
     au_free(f);
     if (!complete)
         return true;
+    if (!flushed)
+        return false;
     if (err != noErr) {
         if (error)
             *error = err_text("Cannot finish the file", err);

@@ -281,9 +281,18 @@ bool au_js_run_tasks(AuJs *js, uint32_t budget_ms)
     if (ran) {
         js->last_ran = js_now(js);
     } else if (!js->closing) {
-        size_t step = js->gc_base / 8 > (512u << 10) ? js->gc_base / 8 : (512u << 10);
+        bool light = js->doc && js->doc->light_mode;
+        size_t step;
+        double quiet_ms;
+        if (light) {
+            step = js->gc_base / 16 > (256u << 10) ? js->gc_base / 16 : (256u << 10);
+            quiet_ms = 400;
+        } else {
+            step = js->gc_base / 8 > (512u << 10) ? js->gc_base / 8 : (512u << 10);
+            quiet_ms = 1000;
+        }
         js_code_expire(js);
-        if (js->live_bytes > js->gc_base + step && js_now(js) - js->last_ran >= 1000)
+        if (js->live_bytes > js->gc_base + step && js_now(js) - js->last_ran >= quiet_ms)
             au_js_gc(js);
     }
     return ran;

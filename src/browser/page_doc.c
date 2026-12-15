@@ -533,10 +533,16 @@ static void apply_font_prefs(AuPage *p)
     /* The initial family: the reader's serif face, as browsers default. */
     au_docview_set_user_css(p->dv, "html { font-family: serif; }\n");
     /* Decoded images: the preference, or Automatic from the memory free
-     * (au_image_memory_limit in scriptmem.h). */
-    au_docview_set_image_budget(
-        p->dv, au_memory_kb_bytes(au_image_memory_limit(
-                   pr ? pr->image_memory_kb : 0, p->env.memory_free_kb ? p->env.memory_free_kb(p->env.ctx) : 0)));
+     * (au_image_memory_limit in scriptmem.h). In Light mode with Automatic
+     * budget/depth, halve the image budget and cap at 16-bit to save RAM. */
+    uint32_t img_kb = au_image_memory_limit(
+        pr ? pr->image_memory_kb : 0, p->env.memory_free_kb ? p->env.memory_free_kb(p->env.ctx) : 0);
+    if (pr && pr->light_mode && pr->image_memory_kb == 0 && img_kb != AU_MEM_UNLIMITED_KB) {
+        img_kb /= 2;
+        if (img_kb < 2048)
+            img_kb = 2048;
+    }
+    au_docview_set_image_budget(p->dv, au_memory_kb_bytes(img_kb));
     /* The bits decoded images are kept in: the preference, or Automatic
      * from the screen's depth, which shows no more than that. */
     int bits = 32;
@@ -547,6 +553,8 @@ static void apply_font_prefs(AuPage *p)
     default: {
         int sb = p->env.screen_bits ? p->env.screen_bits(p->env.ctx) : 0;
         bits = sb > 0 && sb <= 8 ? 8 : sb > 0 && sb <= 16 ? 16 : 32;
+        if (pr && pr->light_mode && bits > 16)
+            bits = 16;
         break;
     }
     }
@@ -556,7 +564,6 @@ static void apply_font_prefs(AuPage *p)
     au_docview_set_light_mode(p->dv, pr && pr->light_mode);
     au_docview_set_flat_render(p->dv, pr && pr->flat_render);
     au_docview_set_no_author_css(p->dv, pr && pr->no_author_css);
-    au_docview_set_skip_ssr_js(p->dv, pr && pr->skip_ssr_js);
 }
 
 /* ---- Image sizes ----
@@ -2395,11 +2402,15 @@ static void netlog_take(AuPage *p, AuNetLog *from)
 
 static size_t keep_max(const AuPage *p)
 {
+    if (p->env.prefs && p->env.prefs->light_mode)
+        return 0;
     return p->env.prefs ? (size_t)p->env.prefs->document_cache_pages : 3;
 }
 
 static size_t keep_budget(const AuPage *p)
 {
+    if (p->env.prefs && p->env.prefs->light_mode)
+        return 0;
     return p->env.prefs ? (size_t)p->env.prefs->document_cache_kb * 1024 : (size_t)24 << 20;
 }
 
