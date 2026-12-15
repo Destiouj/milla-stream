@@ -1832,8 +1832,10 @@ bool mac_qt_play(MacQtPlayer *q, const char *url, AuIRect doc_rect, AuIRect page
         hls_start_fetch(q, q->url, true);
         return true;
     }
-    bool compact_audio = (doc_rect.y1 - doc_rect.y0) <= 48;
-    if (is_direct_audio_url(url) || compact_audio || !is_http_url(url)) {
+    /* Only use temp-file direct_mode for MP3/WAV/AIFF/Spotify previews or HTTPS
+     * fallback (when Recordilla is not installed). Never let compact <audio>
+     * geometry hijack HTTP M4A/MP4 streams away from moov-only streaming. */
+    if (is_direct_audio_url(url) || !is_http_url(url)) {
         if (!is_http_or_https_url(url)) {
             set_error(q, "QuickTime playback requires an http:// or https:// URL");
             return false;

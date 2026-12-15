@@ -62,16 +62,15 @@ bool mac_rec_supports_url(const char *url)
                    (len >= 8 && au_ieq(url, 8, "https://", 8));
     if (!is_http)
         return false;
-    /* Recordilla natively decodes H.264 + AAC inside MP4/M4V/MOV/M4A/DASH.
-     * Keep HLS (.m3u8), WebM/Opus, and MP3/WAV/AIFF (e.g. Spotify previews)
-     * on Milla's QuickTime path. */
+    /* Recordilla natively streams H.264 + AAC + Opus inside MP4/M4V/MOV/M4A/DASH
+     * and WebM containers over HTTP/HTTPS with zero full-file download.
+     * Keep HLS (.m3u8) and MP3/WAV/AIFF (e.g. Spotify previews) on QuickTime. */
     if (au_hls_is_playlist(NULL, url))
         return false;
-    if (ci_has_suffix(url, ".webm") || ci_has_suffix(url, ".mp3") || ci_has_suffix(url, ".wav") ||
-        ci_has_suffix(url, ".aif") || ci_has_suffix(url, ".aiff") || ci_has_suffix(url, ".ogg") ||
-        ci_has_suffix(url, ".opus"))
+    if (ci_has_suffix(url, ".mp3") || ci_has_suffix(url, ".wav") || ci_has_suffix(url, ".aif") ||
+        ci_has_suffix(url, ".aiff") || ci_has_suffix(url, ".ogg"))
         return false;
-    if (ci_contains(url, "mp3-preview"))
+    if (ci_contains(url, "mp3-preview") || ci_contains(url, "scdn.co/"))
         return false;
     return true;
 }
@@ -92,8 +91,10 @@ static bool find_running_recordilla(ProcessSerialNumber *out)
     return false;
 }
 
-static bool scan_dir_for_recordilla(short vref, long dir_id, FSSpec *out)
+static bool scan_dir_for_recordilla(short vref, long dir_id, int depth, FSSpec *out)
 {
+    long subdirs[32];
+    int nsub = 0;
     for (short idx = 1; idx <= 256; idx++) {
         CInfoPBRec pb;
         Str255 name;
@@ -104,12 +105,19 @@ static bool scan_dir_for_recordilla(short vref, long dir_id, FSSpec *out)
         pb.hFileInfo.ioFDirIndex = idx;
         if (PBGetCatInfoSync(&pb) != noErr)
             break;
-        if ((pb.hFileInfo.ioFlAttrib & 0x10) != 0)
-            continue; /* directory */
+        if ((pb.hFileInfo.ioFlAttrib & 0x10) != 0) {
+            if (depth > 0 && nsub < 32)
+                subdirs[nsub++] = pb.dirInfo.ioDrDirID;
+            continue;
+        }
         if (pb.hFileInfo.ioFlFndrInfo.fdType == 'APPL' && pb.hFileInfo.ioFlFndrInfo.fdCreator == kRecCreator) {
             if (FSMakeFSSpec(vref, dir_id, name, out) == noErr)
                 return true;
         }
+    }
+    for (int i = 0; i < nsub; i++) {
+        if (scan_dir_for_recordilla(vref, subdirs[i], depth - 1, out))
+            return true;
     }
     return false;
 }
@@ -161,7 +169,7 @@ static bool find_recordilla_on_disk(FSSpec *out)
         info.processInfoLength = sizeof info;
         info.processAppSpec = &self_spec;
         if (GetProcessInformation(&cur, &info) == noErr) {
-            if (scan_dir_for_recordilla(self_spec.vRefNum, self_spec.parID, &found))
+            if (scan_dir_for_recordilla(self_spec.vRefNum, self_spec.parID, 1, &found))
                 return cache_found(&found, out);
             CInfoPBRec pb;
             memset(&pb, 0, sizeof pb);
@@ -169,17 +177,17 @@ static bool find_recordilla_on_disk(FSSpec *out)
             pb.dirInfo.ioDrDirID = self_spec.parID;
             pb.dirInfo.ioFDirIndex = -1;
             if (PBGetCatInfoSync(&pb) == noErr && pb.dirInfo.ioDrParID != self_spec.parID) {
-                if (scan_dir_for_recordilla(self_spec.vRefNum, pb.dirInfo.ioDrParID, &found))
+                if (scan_dir_for_recordilla(self_spec.vRefNum, pb.dirInfo.ioDrParID, 1, &found))
                     return cache_found(&found, out);
             }
         }
     }
 
-    /* 2. Milla's download folder (in case user just downloaded & expanded Recordilla) */
+    /* 2. Milla's download folder (including StuffIt-created subfolders) */
     short dvref = 0;
     long ddir = 0;
     if (g_browser && mac_download_folder(&dvref, &ddir)) {
-        if (scan_dir_for_recordilla(dvref, ddir, &found))
+        if (scan_dir_for_recordilla(dvref, ddir, 1, &found))
             return cache_found(&found, out);
     }
 
@@ -187,16 +195,16 @@ static bool find_recordilla_on_disk(FSSpec *out)
     short vref = 0;
     long dir = 0;
     if (FindFolder(-32768, 'desk', false, &vref, &dir) == noErr) {
-        if (scan_dir_for_recordilla(vref, dir, &found))
+        if (scan_dir_for_recordilla(vref, dir, 1, &found))
             return cache_found(&found, out);
-        if (scan_dir_for_recordilla(vref, 2, &found))
+        if (scan_dir_for_recordilla(vref, 2, 0, &found))
             return cache_found(&found, out);
         long app_dir = 0;
         if (find_subdir_id(vref, 2, (const unsigned char *)"\pApplications (Mac OS 9)", &app_dir) &&
-            scan_dir_for_recordilla(vref, app_dir, &found))
+            scan_dir_for_recordilla(vref, app_dir, 1, &found))
             return cache_found(&found, out);
         if (find_subdir_id(vref, 2, (const unsigned char *)"\pApplications", &app_dir) &&
-            scan_dir_for_recordilla(vref, app_dir, &found))
+            scan_dir_for_recordilla(vref, app_dir, 1, &found))
             return cache_found(&found, out);
     }
     return false;
@@ -294,8 +302,7 @@ bool mac_rec_play(const char *url, const char *user_agent, const char *title, bo
         g_last_url[0] = 0;
     }
 
-    if (!audio_only)
-        (void)SetFrontProcess(&psn);
+    (void)SetFrontProcess(&psn);
     return true;
 }
 

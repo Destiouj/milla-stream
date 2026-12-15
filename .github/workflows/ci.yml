@@ -188,7 +188,7 @@ jobs:
               f'  <tr>\n'
               f'    <td valign="top"><b>Recordilla</b></td>\n'
               f'    <td valign="top">{html.escape(ver)}{sha_html}</td>\n'
-              f'    <td valign="top">Standalone native H.264 + AAC streaming media player for PowerPC Mac OS 9. Zero QuickTime 6 and zero loopback proxy: native TLS 1.3 MP4/M4A/DASH playback, built-in H.264 &amp; AAC decoders (optional <code>AVCDecLib</code> for G4 AltiVec), auto-launched by Milla and Mac9Tube.</td>\n'
+              f'    <td valign="top">Standalone native H.264 + AAC + Opus streaming media player for PowerPC Mac OS 9. Zero QuickTime 6 and zero loopback proxy: live HTTP/HTTPS MP4/M4A/DASH &amp; WebM/Opus streaming (optional <code>AVCDecLib</code> for G4 AltiVec), auto-launched by Milla and Mac9Tube.</td>\n'
               f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
               f'  </tr>'
           )
