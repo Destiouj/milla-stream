@@ -30,6 +30,7 @@
 #include "clock_mac.h"
 #include "layout/layout.h"
 #include "qt_mac.h"
+#include "rec_mac.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -965,9 +966,23 @@ static bool host_video_play(void *ctx, AuBrowserWindow *w, const char *url, AuIR
 {
     BrowserWin *b = w ? w->platform : NULL;
     (void)ctx;
-    if (!b || !b->qt)
+    if (!b || !url || !url[0])
         return false;
     AuTab *t = au_bw_active_tab(b->bw);
+    /* Prefer Recordilla ('RCDL') for HTTP/HTTPS MP4/M4V/MOV/M4A streams:
+     * zero QuickTime 6, zero H264 Classic, native TLS 1.3 streaming. */
+    if (mac_rec_supports_url(url)) {
+        bool audio_only = (doc_rect.y1 - doc_rect.y0) <= 48;
+        const char *title = (t && t->page) ? au_page_title(t->page) : NULL;
+        const char *ua = g_browser ? au_prefs_user_agent(&g_browser->prefs) : NULL;
+        if (mac_rec_play(url, ua, title, audio_only)) {
+            if (b->qt)
+                mac_qt_stop(b->qt);
+            return true;
+        }
+    }
+    if (!b->qt || !mac_qt_available())
+        return false;
     return mac_qt_play(b->qt, url, doc_rect, b->bw->layout.page, t ? t->scroll_x : 0, t ? t->scroll_y : 0);
 }
 
@@ -1015,7 +1030,7 @@ void browserwin_host(AuBrowserHost *h)
     h->script_coro = mac_coro_ops();
     h->memory_free_kb = host_memory_free;
     h->screen_bits = host_screen_bits;
-    if (mac_qt_available()) {
+    if (mac_rec_available() || mac_qt_available()) {
         h->video_play = host_video_play;
         h->video_stop = host_video_stop;
     }

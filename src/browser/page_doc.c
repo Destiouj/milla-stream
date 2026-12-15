@@ -3924,18 +3924,18 @@ static void main_response(AuPage *p, const AuFetchResponse *r)
 
 static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
 {
-    /* Streamable http:// MP4/MOV/M4A/WebM, http:///https:// audio (MP3/WAV/AIFF/M4A),
-     * or http:///https:// HLS (.m3u8): instead of downloading as a file, cancel the
-     * download transfer, show a standalone player page and start QuickTime on it. */
+    /* Streamable http:///https:// MP4/MOV/M4A/WebM, audio (MP3/WAV/AIFF/M4A),
+     * or HLS (.m3u8): instead of downloading as a file, cancel the download
+     * transfer, show a standalone player page and hand off to Recordilla
+     * (or fall back to QuickTime 6). */
     bool url_http = r->url && strlen(r->url) >= 7 && au_ieq(r->url, 7, "http://", 7);
     bool url_https = r->url && strlen(r->url) >= 8 && au_ieq(r->url, 8, "https://", 8);
     bool is_hls = au_hls_is_playlist(r->content_type, r->url);
     bool is_audio_ct = r->content_type && strlen(r->content_type) >= 6 &&
                        au_ieq(r->content_type, 6, "audio/", 6) &&
                        au_mp4_is_video_type(r->content_type, r->url);
-    if (p->cb.video_play && !p->source_mode &&
-        ((url_http && au_mp4_is_video_type(r->content_type, r->url)) ||
-         ((url_http || url_https) && (is_hls || is_audio_ct)))) {
+    if (p->cb.video_play && !p->source_mode && (url_http || url_https) &&
+        (au_mp4_is_video_type(r->content_type, r->url) || is_hls)) {
         if (p->main_fetch) {
             const AuPageFetcher *f = p->main_fetch->fetcher;
             uint32_t fid = p->main_fetch->fid;
@@ -3971,7 +3971,7 @@ static bool main_download(AuPage *p, const AuFetchResponse *r, uint32_t handoff)
         html_escape_str(&b, r->url);
         au_buf_puts(&b, "\"></video><div class='meta'>");
         html_escape_str(&b, title);
-        au_buf_puts(&b, " &middot; QuickTime Stream &middot; Cmd+S (File &rarr; Save Page As) saves offline .mov</div></div></body></html>");
+        au_buf_puts(&b, " &middot; Recordilla / QuickTime Stream</div></div></body></html>");
         load_html_now(p, b.data, b.len, title);
         AuIRect vrect;
         if (au_docview_first_video_rect(p->dv, &vrect))

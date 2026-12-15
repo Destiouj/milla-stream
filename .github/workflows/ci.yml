@@ -51,8 +51,6 @@ jobs:
           HQX="artifacts/Milla-${VERSION}.hqx"
           SEA="artifacts/Milla-${VERSION}.sea.bin"
           APP="artifacts/Milla-${VERSION}.app.bin"
-          OPUS_HQX="artifacts/Opus_Decoder_1.0.hqx"
-          OPUS_BIN="artifacts/Opus_Decoder_1.0.bin"
           git fetch --tags --quiet || true
           PREV_TAG=$(git describe --tags --abbrev=0 "${SHA}^" 2>/dev/null || true)
           if [ -n "$PREV_TAG" ]; then
@@ -65,9 +63,9 @@ jobs:
             NOTES=$(printf "%s\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s" "$NOTES" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG")
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "$HQX" "$SEA" "$APP" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" "$HQX" "$SEA" "$APP" "$OPUS_HQX" "$OPUS_BIN" \
+            gh release create "$TAG" "$HQX" "$SEA" "$APP" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$SHA" \
               --title "Milla ${VERSION} (${SHORT})" \
@@ -135,7 +133,68 @@ jobs:
           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
 
-          # H264 Classic 1.1 "Ocelot" (adds direct QuickTime 6 .mp4 importer) + AVCDecLib (unchanged from 1.0)
+          # Mirror latest Recordilla release over plain HTTP
+          python3 - <<'PY' > _site/recordilla_row.html
+          import json, os, re, html, urllib.request
+
+          token = os.environ.get("GH_TOKEN", "")
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "os94ever-portal-builder"}
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          ver = "latest"
+          sha_html = ""
+          links = []
+          try:
+              rel = None
+              for hdrs in (headers, {"Accept": "application/vnd.github+json", "User-Agent": "os94ever-portal-builder"}):
+                  try:
+                      req = urllib.request.Request("https://api.github.com/repos/Destiouj/recordilla/releases/latest", headers=hdrs)
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          rel = json.loads(resp.read().decode("utf-8"))
+                      break
+                  except Exception:
+                      continue
+              if not rel:
+                  raise RuntimeError("no release")
+              tag = rel.get("tag_name") or ""
+              ver = tag[1:] if tag.startswith("v") else (tag or "latest")
+              title = rel.get("name") or ""
+              msha = re.search(r"\(([0-9a-f]{7})\)", title)
+              if msha:
+                  sha_html = f'<br><font size="-1">({html.escape(msha.group(1))})</font>'
+              assets = sorted(rel.get("assets") or [], key=lambda x: (0 if (x.get("name") or "").endswith(".hqx") else 1, x.get("name") or ""))
+              for a in assets:
+                  name = a.get("name") or ""
+                  if not name.endswith((".hqx", ".app.bin", ".sea.bin")):
+                      continue
+                  dst = os.path.join("_site", "files", name)
+                  areq = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "os94ever-portal-builder"})
+                  with urllib.request.urlopen(areq, timeout=120) as ar, open(dst, "wb") as f:
+                      while True:
+                          chunk = ar.read(1 << 16)
+                          if not chunk:
+                              break
+                          f.write(chunk)
+                  kind = "BinHex" if name.endswith(".hqx") else "MacBinary"
+                  links.append(f'<a href="files/{html.escape(name)}"><b>{html.escape(name)}</b></a> ({kind})')
+          except Exception:
+              pass
+
+          if not links:
+              links.append('<a href="https://github.com/Destiouj/recordilla/releases/latest"><b>GitHub Releases</b></a> (HTTPS)')
+
+          print(
+              f'  <tr>\n'
+              f'    <td valign="top"><b>Recordilla</b></td>\n'
+              f'    <td valign="top">{html.escape(ver)}{sha_html}</td>\n'
+              f'    <td valign="top">Standalone native H.264 + AAC streaming media player for PowerPC Mac OS 9. Zero QuickTime 6 and zero loopback proxy: native TLS 1.3 MP4/M4A/DASH playback, built-in H.264 &amp; AAC decoders (optional <code>AVCDecLib</code> for G4 AltiVec), auto-launched by Milla and Mac9Tube.</td>\n'
+              f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
+              f'  </tr>'
+          )
+          PY
+
+          # Optional AVCDecLib (G4 AltiVec H.264 boost) + Legacy QuickTime 6 / H264 Classic 1.1 files
           curl -fsSL -o _site/setup/H264_Classic_1.1.image.hqx \
             "https://github.com/smithwicks-red/h264-classic/releases/download/v1.1/H264.Classic.1.1.image.hqx"
           curl -fsSL -o _site/setup/H264_Decoder_1.1.hqx \
@@ -306,64 +365,47 @@ jobs:
             <tr>
               <td valign="top"><b>Milla</b></td>
               <td valign="top">${VERSION}<br><font size="-1">(${SHORT})</font></td>
-              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, and embedded QuickTime 6 HTTP streaming for MP4, fragmented DASH M4A, and WebM Opus (using reference-movie rewriting from <a href="https://github.com/smithwicks-red/h264-classic">h264-classic</a>).</td>
+              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, low-RAM Light mode, and automatic <b>Recordilla</b> media handoff (with optional QuickTime 6 fallback).</td>
               <td valign="top" nowrap>
                 <a href="files/Milla-${VERSION}.hqx"><b>Milla-${VERSION}.hqx</b></a> (BinHex)<br>
                 <a href="files/Milla-${VERSION}.sea.bin"><b>Milla-${VERSION}.sea.bin</b></a> (MacBinary)
               </td>
             </tr>
+          $(cat _site/recordilla_row.html)
           </table>
 
-          <h2>Setup &amp; Required Files</h2>
+          <h2>Quick Setup</h2>
           <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
             <tr bgcolor="#DDDDDD">
-              <th align="left">Component</th>
-              <th align="left">Required For</th>
-              <th align="left">Files / Notes</th>
+              <th align="left">Step</th>
+              <th align="left">Purpose</th>
+              <th align="left">Notes</th>
             </tr>
             <tr>
               <td valign="top"><b>1. StuffIt Expander</b></td>
-              <td valign="top">Decoding <code>.hqx</code> and <code>.bin</code> archives</td>
+              <td valign="top">Decoding <code>.hqx</code> and <code>.bin</code> files</td>
               <td valign="top">Included with Mac OS 9 (check <i>Applications (Mac OS 9)</i> or <i>Internet Utilities</i>).</td>
             </tr>
             <tr>
-              <td valign="top"><b>2. QuickTime 6.0.3</b></td>
-              <td valign="top">MP4 container &amp; AAC audio playback</td>
-              <td valign="top">Required for video streaming (stock Mac OS 9.2.2 ships with QuickTime 5.0.2, which cannot open MP4s). Install QuickTime 6.0.3 for Mac OS 9 first (available on <a href="http://macintoshgarden.org/">Macintosh Garden</a>).</td>
-            </tr>
-            <tr>
-              <td valign="top"><b>3. H264 Classic 1.1</b><br><font size="-1">"Ocelot" by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
-              <td valign="top">H.264 video in QuickTime 6 &amp; Milla + direct local <code>.mp4</code>/<code>.m4v</code> opening</td>
+              <td valign="top"><b>2. Milla + Recordilla</b></td>
+              <td valign="top">Web browsing &amp; H.264/AAC video without QuickTime 6</td>
               <td valign="top">
-                <b>New in 1.1:</b> Adds a QuickTime 6 MP4 movie importer so local H.264 <code>.mp4</code>/<code>.m4v</code> files open directly in QuickTime Player 6 without rewrapping.<br>
-                <b>Fresh install:</b> Decode <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> with StuffIt Expander, double-click the <code>.image</code> to mount it, copy both <b>H264 Decoder 1.1</b> and <b>AVCDecLib</b> into <b>System Folder:Extensions</b>, then restart.<br>
-                <b>Upgrading from 1.0:</b> Remove <b>H264 Decoder 1.0</b> from Extensions first (1.1 keeps the same version number, so having both causes the first one loaded to win silently), install <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a>, keep <b>AVCDecLib</b> (unchanged), and restart.<br>
-                &bull; Full kit: <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> (Disk Copy image)<br>
-                &bull; Standalone files: <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a> | <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> (G4 AltiVec + G3 mode)<br>
-                &bull; Docs: <a href="setup/H264_READ_ME_FIRST.txt">READ ME FIRST</a> | <a href="setup/H264_RELEASE_NOTES_1.1.txt">1.1 Release Notes</a>
+                &bull; Mac OS 9.1&ndash;9.2.2 (PowerPC) with Open Transport TCP/IP.<br>
+                &bull; Expand <b>Milla</b> and keep <code>Milla</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
+                &bull; Expand <b>Recordilla</b> into Applications, Desktop, or the same folder as Milla &mdash; Milla finds and launches it automatically for HTTP/HTTPS MP4/M4A video and audio.<br>
+                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) for heavy sites.
               </td>
             </tr>
             <tr>
-              <td valign="top"><b>4. Opus Decoder 1.0</b><br><font size="-1">powered by <a href="https://opus-codec.org/">libopus 1.5.2</a></font></td>
-              <td valign="top">Playing Opus audio (MP4/MOV/WebM) in QuickTime 6 &amp; Milla</td>
+              <td valign="top"><b>3. AVCDecLib</b><br><font size="-1">Optional (G4 AltiVec boost)</font></td>
+              <td valign="top">Faster H.264 decoding on G4 &amp; Main/High profiles</td>
               <td valign="top">
-                Expand and place <b>Opus Decoder 1.0</b> in <b>System Folder:Extensions</b>, then restart:<br>
-                &bull; <a href="setup/Opus_Decoder_1.0.hqx"><b>Opus_Decoder_1.0.hqx</b></a> (BinHex, QuickTime 6 <code>sdec</code> component)<br>
-                &bull; <a href="setup/Opus_Decoder_1.0.bin"><b>Opus_Decoder_1.0.bin</b></a> (MacBinary)
-              </td>
-            </tr>
-            <tr>
-              <td valign="top"><b>5. Milla Memory &amp; OS</b></td>
-              <td valign="top">Running Milla cleanly</td>
-              <td valign="top">
-                &bull; Mac OS 9.1 to 9.2.2 on PowerPC with Open Transport TCP/IP configured.<br>
-                &bull; Open <b>Milla</b> installer (<code>Milla-${VERSION}.hqx</code>) and keep <code>Milla</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
-                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) if streaming H.264 video.
+                Recordilla ships with a built-in H.264 decoder so video works right away. For G4 AltiVec acceleration, drop <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> into <b>System Folder:Extensions</b> and restart.
               </td>
             </tr>
           </table>
 
-          <h2>Old Builds</h2>
+          <h2>Old Milla Builds</h2>
           <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
             <tr bgcolor="#DDDDDD">
               <th align="left">Release</th>
@@ -374,12 +416,43 @@ jobs:
           $(cat _site/old_rows.html)
           </table>
 
+          <h2>Legacy QuickTime 6 Setup (Optional / Older Builds)</h2>
+          <p><font size="-1">Only needed for pre-0.11.60 Milla builds, or optional embedded QuickTime playback of MP3 previews, HLS (<code>.m3u8</code>), and WebM/Opus streams.</font></p>
+          <table width="100%" border="1" cellpadding="6" cellspacing="0" bgcolor="#FFFFFF">
+            <tr bgcolor="#DDDDDD">
+              <th align="left">Component</th>
+              <th align="left">Files / Notes</th>
+            </tr>
+            <tr>
+              <td valign="top" nowrap><b>QuickTime 6.0.3</b></td>
+              <td valign="top">Available on <a href="http://macintoshgarden.org/">Macintosh Garden</a> (stock Mac OS 9.2.2 ships with QuickTime 5.0.2).</td>
+            </tr>
+            <tr>
+              <td valign="top" nowrap><b>H264 Classic 1.1</b><br><font size="-1">by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
+              <td valign="top">
+                <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> (Disk Copy kit) &middot;
+                <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a> &middot;
+                <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> &middot;
+                <a href="setup/H264_READ_ME_FIRST.txt">READ ME</a> &middot;
+                <a href="setup/H264_RELEASE_NOTES_1.1.txt">1.1 Notes</a>
+              </td>
+            </tr>
+            <tr>
+              <td valign="top" nowrap><b>Opus Decoder 1.0</b><br><font size="-1">libopus 1.5.2</font></td>
+              <td valign="top">
+                Place in <b>System Folder:Extensions</b>:
+                <a href="setup/Opus_Decoder_1.0.hqx"><b>Opus_Decoder_1.0.hqx</b></a> (BinHex) &middot;
+                <a href="setup/Opus_Decoder_1.0.bin"><b>Opus_Decoder_1.0.bin</b></a> (MacBinary)
+              </td>
+            </tr>
+          </table>
+
           <hr>
-          <p><font size="-1">Updated: ${BUILD_DATE} &middot; <a href="https://github.com/Destiouj/milla-v">Destiouj/milla-v</a> (fork of <a href="https://github.com/matjam/aura">matjam/aura</a>) &middot; H.264 decoder &amp; QuickTime MP4 reference-movie format by <a href="https://github.com/smithwicks-red/h264-classic">smithwicks-red/h264-classic</a> &middot; Opus decoder powered by <a href="https://opus-codec.org/">libopus</a> (BSD-3-Clause)</font></p>
+          <p><font size="-1">Updated: ${BUILD_DATE} &middot; <a href="https://github.com/Destiouj/milla-stream">Destiouj/milla-stream</a> (fork of <a href="https://github.com/matjam/aura">matjam/aura</a>) &middot; <a href="https://github.com/Destiouj/recordilla">Destiouj/recordilla</a> &middot; H.264 decoder &amp; AVCDecLib by <a href="https://github.com/smithwicks-red/h264-classic">smithwicks-red/h264-classic</a> &middot; Opus decoder powered by <a href="https://opus-codec.org/">libopus</a></font></p>
           </body>
           </html>
           EOF
-          rm -f _site/old_rows.html
+          rm -f _site/old_rows.html _site/recordilla_row.html
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
