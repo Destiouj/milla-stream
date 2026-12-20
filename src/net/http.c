@@ -115,6 +115,7 @@ struct AuHttpTransfer {
     bool shared_waited; /* has waited once; never waits again */
     bool resp_begun;    /* the response head was delivered (cache_w set then if it is being stored) */
     bool no_cache; /* AuHttpRequest.no_cache */
+    bool no_body_limit; /* AuHttpRequest.no_body_limit */
     bool websocket;   /* AuHttpRequest.websocket */
     char ws_key[25];  /* the Sec-WebSocket-Key of the last attempt */
     bool https_first_upgrade; /* this attempt is an HTTPS-first upgrade */
@@ -130,7 +131,7 @@ struct AuHttpTransfer {
     bool head_sent;
     bool paused;          /* au_http_pause: read nothing more for now */
     int64_t received;     /* body bytes as sent */
-    size_t delivered;     /* decoded bytes */
+    uint64_t delivered;   /* decoded bytes */
     AuHttpParser parser;
     bool parser_live;
     bool got_bytes;       /* any response byte on this attempt */
@@ -441,6 +442,7 @@ AuHttpTransfer *au_http_start(AuNet *net, AuHttpRequest *rq, const AuHttpCallbac
     t->history = rq->history && !rq->reload;
     t->omit_credentials = rq->omit_credentials;
     t->no_cache = rq->no_cache;
+    t->no_body_limit = rq->no_body_limit;
     t->manual_redirect = rq->manual_redirect;
     t->allow_http_fallback = rq->allow_http_fallback;
     t->range_start = rq->range_start;
@@ -493,6 +495,17 @@ void au_http_pause(AuHttpTransfer *t, bool paused)
     t->paused = paused;
     /* The idle timeout counts from now, not from before the pause. */
     t->last_ms = now_ms(t->net);
+}
+
+void au_http_set_no_body_limit(AuHttpTransfer *t, bool on)
+{
+    if (!t)
+        return;
+    t->no_body_limit = on;
+    if (on && t->cache_w) {
+        au_cache_abort(t->cache_w);
+        t->cache_w = NULL;
+    }
 }
 
 static void conn_queue(Conn *c, const void *data, size_t n);
@@ -1528,7 +1541,7 @@ static bool emit(AuHttpTransfer *t, const uint8_t *data, size_t len)
     if (!len)
         return true;
     t->delivered += len;
-    if (t->delivered > t->net->cfg.max_body) {
+    if (!t->no_body_limit && t->net->cfg.max_body > 0 && t->delivered > (uint64_t)t->net->cfg.max_body) {
         fail_later(t, AU_NET_ERR_TOO_LARGE);
         return false;
     }

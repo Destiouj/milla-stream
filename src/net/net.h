@@ -196,6 +196,7 @@ typedef struct AuHttpRequest {
     bool history;
     bool omit_credentials; /* no cookies, no HTTP auth */
     bool no_cache;         /* neither read nor fill the HTTP cache (blocklist downloads) */
+    bool no_body_limit;    /* do not enforce AuNetConfig.max_body (file downloads / streams) */
     bool manual_redirect;  /* deliver 3xx responses instead of following */
     bool allow_http_fallback; /* HTTPS-first: the user confirmed plain http */
     int64_t range_start, range_end; /* bytes=start-end; -1: none / open */
@@ -283,6 +284,9 @@ void au_http_cancel(AuHttpTransfer *t);
  * served from the cache is not affected. Unpausing reads on at the next
  * pump. */
 void au_http_pause(AuHttpTransfer *t, bool paused);
+/* Lifts or restores the per-response max_body cap on an active transfer
+ * (used when a navigation response is adopted as a file download). */
+void au_http_set_no_body_limit(AuHttpTransfer *t, bool on);
 /* A WebSocket tunnel (AuHttpRequest.websocket): queues bytes to send on
  * its connection. False when the transfer is not an open tunnel, or when
  * more than AU_HTTP_TUNNEL_MAX bytes would wait to be sent. */

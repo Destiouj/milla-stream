@@ -217,6 +217,11 @@ jobs:
                   "1:1 native C port of the classic Flash game <b>Theme Hotel</b> for PowerPC Mac OS 9 and Windows x64 &mdash; no Flash Player required.",
                   4,
               ),
+              "themehospi9": (
+                  "ThemeHospi9",
+                  "Native PowerPC Mac OS 9 port of <b>Theme Hospital</b> (CorsixTH v0.40) with native QuickDraw rendering, Sound Manager audio, and built-in <code>libsmacker</code> movie playback.",
+                  5,
+              ),
           }
 
           repos = api_get(f"https://api.github.com/users/{owner}/repos?per_page=100&sort=pushed") or []

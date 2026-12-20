@@ -788,6 +788,8 @@ AuNetDownload *au_net_download_start(AuNetLoader *l, const char *url, int64_t of
     hr.dest = AU_DEST_EMPTY;
     hr.mode = AU_MODE_NAVIGATE;
     hr.user_activated = true;
+    hr.no_cache = true;
+    hr.no_body_limit = true;
     if (d->offset > 0)
         hr.range_start = d->offset;
     AuHttpCallbacks hc = {d, d_response, d_data, d_done, NULL, NULL};
@@ -808,6 +810,8 @@ AuNetDownload *au_net_download_adopt(AuNetLoader *l, uint32_t id, const AuDownlo
     d->total = r->content_length;
     r->dl = d;
     d->done = r->finished;
+    if (r->t)
+        au_http_set_no_body_limit(r->t, true);
     return d;
 }
 
