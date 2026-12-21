@@ -207,7 +207,7 @@ void mac_github_post_issue(const char *suggested_title, const char *report, size
     const char *saved_tok = (g_browser && g_browser->prefs.github_token) ? g_browser->prefs.github_token : "";
     bool ask_tok = (!saved_tok[0] || option_key_down());
     if (ask_tok) {
-        char *tok = prompt_line("GitHub token (Issues write on Destiouj/milla-stream):", saved_tok);
+        char *tok = prompt_line("GitHub token (api.github.com needs a PAT once; Cancel to use Open in Browser):", saved_tok);
         if (!tok)
             return;
         /* Trim surrounding whitespace */

@@ -770,13 +770,9 @@ static void open_prefilled_github_issue(AuDevWin *dw)
     au_buf_puts(&u, AU_BUGREPORT_ISSUES_URL);
     au_buf_puts(&u, "?title=");
     append_url_encoded(&u, title, strlen(title), 300);
-    if (dw->text.data && dw->text.len > 0) {
+    if (dw->text.data && dw->text.len > 0 && dw->text.len <= 2000) {
         au_buf_puts(&u, "&body=");
-        bool fit = append_url_encoded(&u, dw->text.data, dw->text.len, 5600);
-        if (!fit) {
-            const char *tail = "\n```\n\n<!-- Full big log copied to clipboard: press Cmd+V here to paste it all -->\n";
-            append_url_encoded(&u, tail, strlen(tail), 400);
-        }
+        append_url_encoded(&u, dw->text.data, dw->text.len, 3500);
     }
     dw->host.open_url(dw->host.ctx, au_buf_cstr(&u));
     au_buf_free(&u);

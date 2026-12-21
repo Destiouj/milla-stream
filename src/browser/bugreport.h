@@ -25,7 +25,7 @@
 #define AU_BUGREPORT_QUERY_MAX 100
 #define AU_BUGREPORT_CONSOLE_LINES 50
 #define AU_BUGREPORT_REQUESTS 200 /* table rows; with the limits in bugreport.c the report fits a GitHub issue */
-#define AU_BUGREPORT_ISSUES_URL "https://github.com/Destiouj/milla-v/issues/new"
+#define AU_BUGREPORT_ISSUES_URL "https://github.com/Destiouj/milla-stream/issues/new"
 
 typedef struct AuBugReport {
     AuBrowser *browser;
