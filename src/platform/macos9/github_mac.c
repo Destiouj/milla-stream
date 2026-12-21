@@ -354,7 +354,6 @@ static void start_post_with_nonce(const char *nonce, long ts, const char *sig, u
     rq.omit_credentials = true;
     rq.allow_http_fallback = false;
     rq.total_timeout_ms = 25000;
-    au_headers_set(&rq.headers, "User-Agent", AU_DEFAULT_USER_AGENT);
     au_headers_add(&rq.headers, "Accept", "application/json");
     rq.body = au_body_from_bytes(json.data, json.len, "application/json");
     au_buf_free(&json);
@@ -430,7 +429,6 @@ void mac_github_post_issue(const char *suggested_title, const char *report, size
     rq.omit_credentials = true;
     rq.allow_http_fallback = false;
     rq.total_timeout_ms = 15000;
-    au_headers_set(&rq.headers, "User-Agent", AU_DEFAULT_USER_AGENT);
     au_headers_add(&rq.headers, "Accept", "application/json");
 
     AuHttpCallbacks cb;
