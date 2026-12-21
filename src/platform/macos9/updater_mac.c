@@ -1206,7 +1206,7 @@ void mac_updater_finish_relaunch(void)
     memset(&lp, 0, sizeof lp);
     lp.launchBlockID = extendedBlock;
     lp.launchEPBLength = extendedBlockLen;
-    lp.launchControlFlags = (LaunchFlags)(launchContinue | launchNoFileFlags | launchUseMinimum);
+    lp.launchControlFlags = (LaunchFlags)(launchContinue | 0x0800 | 0x0400); /* launchNoFileFlags | launchUseMinimum */
     lp.launchAppSpec = &fresh;
     (void)LaunchApplication(&lp);
 }
