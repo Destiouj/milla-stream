@@ -65,6 +65,7 @@ struct AuDocScript {
     uint32_t modules;                  /* module scripts started, not evaluated */
     bool defer_module_running;         /* the head of the defer list is a module in flight */
     bool parse_done, content_loaded, loaded;
+    bool light_gh_code_view_skipped; /* Light mode skipped GitHub code-view-*.js: replace dead sidebar skeletons */
     bool resize_pending, scroll_pending, media_pending;
     AuElement *scrolled[8]; /* inner scrollers the user scrolled since the last run (referenced) */
     uint32_t nscrolled;
@@ -1079,8 +1080,50 @@ static void run_deferred(AuDocScript *s)
         s->defer_tail = NULL;
     if (s->parse_done && !s->defer && !s->content_loaded) {
         s->content_loaded = true;
-        if (s->js)
+        if (s->js) {
+            if (s->light_gh_code_view_skipped) {
+                s->light_gh_code_view_skipped = false;
+                static const char gh_sidebar_links[] =
+                    "(function(){"
+                    "if(location.hostname!=='github.com')return;"
+                    "var segs=location.pathname.split('/').filter(Boolean);"
+                    "if(segs.length<2)return;"
+                    "var base='/'+segs[0]+'/'+segs[1];"
+                    "var secMap={'Releases':{href:base+'/releases',text:'View releases \\u2192'},"
+                    "'Packages':{href:base+'/packages',text:'View packages \\u2192'},"
+                    "'Contributors':{href:base+'/graphs/contributors',text:'View contributors \\u2192'},"
+                    "'Languages':null};"
+                    "var hs=document.querySelectorAll('h2[data-component=\"Heading\"]');"
+                    "for(var i=0;i<hs.length;i++){"
+                    "var h2=hs[i],title=(h2.textContent||'').trim();"
+                    "if(!(title in secMap))continue;"
+                    "var sec=h2.parentNode,skels=null;"
+                    "for(var d=0;d<3&&sec&&sec!==document.body;d++){"
+                    "var f=sec.querySelectorAll('[data-component^=\"Skeleton\"]');"
+                    "if(f.length>0&&sec.querySelectorAll('h2').length===1){skels=f;break;}"
+                    "sec=sec.parentNode;"
+                    "}"
+                    "if(!skels)continue;"
+                    "var cfg=secMap[title];"
+                    "if(!cfg){sec.style.display='none';continue;}"
+                    "if(!h2.querySelector('a')){"
+                    "var ha=document.createElement('a');"
+                    "ha.href=cfg.href;ha.textContent=title;"
+                    "ha.style.color='inherit';ha.style.textDecoration='none';"
+                    "h2.textContent='';h2.appendChild(ha);"
+                    "}"
+                    "var a=document.createElement('a');"
+                    "a.href=cfg.href;a.textContent=cfg.text;"
+                    "a.style.display='inline-block';a.style.marginTop='4px';a.style.fontSize='13px';"
+                    "skels[0].parentNode.insertBefore(a,skels[0]);"
+                    "for(var j=0;j<skels.length;j++){if(skels[j].parentNode)skels[j].parentNode.removeChild(skels[j]);}"
+                    "}"
+                    "})();";
+                au_js_run_classic_take(s->js, NULL, au_strndup(gh_sidebar_links, sizeof(gh_sidebar_links) - 1),
+                                       sizeof(gh_sidebar_links) - 1, "milla:github-light", 1);
+            }
             au_js_set_ready_state(s->js, "contentloaded");
+        }
     }
 }
 
@@ -1192,8 +1235,11 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
         return;
     const char *src = attr(el, "src");
     if (s->dv->light_mode && src &&
-        (light_skip_tracker_url(src) || light_skip_github_bundle(s->dv->base, src)))
+        (light_skip_tracker_url(src) || light_skip_github_bundle(s->dv->base, src))) {
+        if (strstr(src, "/code-view-") != NULL)
+            s->light_gh_code_view_skipped = true;
         return;
+    }
     if (!ensure_js(s))
         return;
     enter(s);
