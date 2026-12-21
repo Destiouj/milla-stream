@@ -1749,6 +1749,7 @@ static bool light_skip_sheet_url(const AuDocView *dv, const char *url)
      * In Light mode keep only the active theme + core SSR layout sheets. */
     if (strstr(url, "github.githubassets.com/assets/") != NULL) {
         if (strstr(url, ".module.css") != NULL || strstr(url, "/tailwind-") != NULL ||
+            strstr(url, "/primer-react-") != NULL ||
             strstr(url, "/light_high_contrast-") != NULL || strstr(url, "/dark_high_contrast-") != NULL ||
             strstr(url, "/light_colorblind") != NULL || strstr(url, "/dark_colorblind") != NULL ||
             strstr(url, "/light_tritanopia") != NULL || strstr(url, "/dark_tritanopia") != NULL ||

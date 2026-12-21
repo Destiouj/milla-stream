@@ -1118,6 +1118,14 @@ static void run_deferred(AuDocScript *s)
                     "skels[0].parentNode.insertBefore(a,skels[0]);"
                     "for(var j=0;j<skels.length;j++){if(skels[j].parentNode)skels[j].parentNode.removeChild(skels[j]);}"
                     "}"
+                    "var frags=document.querySelectorAll('include-fragment[src]');"
+                    "for(var k=0;k<frags.length;k++){"
+                    "(function(el){"
+                    "var u=el.getAttribute('src');if(!u)return;"
+                    "fetch(u,{credentials:'include'}).then(function(r){return r.ok?r.text():'';})"
+                    ".then(function(t){if(t)el.innerHTML=t;}).catch(function(){});"
+                    "})(frags[k]);"
+                    "}"
                     "})();";
                 au_js_run_classic_take(s->js, NULL, au_strndup(gh_sidebar_links, sizeof(gh_sidebar_links) - 1),
                                        sizeof(gh_sidebar_links) - 1, "milla:github-light", 1);
@@ -1198,13 +1206,51 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "browser-intake-datadoghq") != NULL || strstr(url, "cdn.segment.com/") != NULL ||
            strstr(url, "clarity.ms/") != NULL || strstr(url, "js-agent.newrelic.com/") != NULL ||
            strstr(url, "fullstory.com/") != NULL || strstr(url, "cdn.mxpnl.com/") != NULL ||
-           strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "quantserve.com/") != NULL;
+           strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "quantserve.com/") != NULL ||
+           strstr(url, "alive.github.com/") != NULL || strstr(url, "collector.github.com/") != NULL;
+}
+
+static bool is_github_read_repo_page(const char *url)
+{
+    if (!url)
+        return false;
+    const char *p = strstr(url, "://github.com/");
+    if (!p)
+        return false;
+    p += 14; /* after "://github.com/" */
+    const char *end = strpbrk(p, "?#");
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    while (len && p[len - 1] == '/')
+        len--;
+    if (!len)
+        return false;
+    const char *s1 = memchr(p, '/', len);
+    if (!s1)
+        return false; /* user profile or top-level route (/login, /settings, etc.) */
+    size_t owner_len = (size_t)(s1 - p);
+    if ((owner_len == 8 && memcmp(p, "settings", 8) == 0) ||
+        (owner_len == 8 && memcmp(p, "sessions", 8) == 0) ||
+        (owner_len == 5 && memcmp(p, "login", 5) == 0))
+        return false;
+    const char *rest = s1 + 1;
+    size_t rest_len = len - owner_len - 1;
+    if (!rest_len)
+        return false;
+    const char *s2 = memchr(rest, '/', rest_len);
+    if (!s2)
+        return true; /* /:owner/:repo */
+    const char *sub = s2 + 1;
+    size_t sub_len = rest_len - (size_t)(sub - rest);
+    return (sub_len >= 4 && memcmp(sub, "tree", 4) == 0 && (sub_len == 4 || sub[4] == '/')) ||
+           (sub_len >= 4 && memcmp(sub, "blob", 4) == 0 && (sub_len == 4 || sub[4] == '/')) ||
+           (sub_len >= 7 && memcmp(sub, "commits", 7) == 0 && (sub_len == 7 || sub[7] == '/')) ||
+           (sub_len >= 8 && memcmp(sub, "releases", 8) == 0 && (sub_len == 8 || sub[8] == '/')) ||
+           (sub_len >= 4 && memcmp(sub, "tags", 4) == 0 && (sub_len == 4 || sub[4] == '/'));
 }
 
 /* On PowerPC G3 in Light mode, skip GitHub's multi-MB React hydration & cloud-IDE
  * bundles that duplicate already server-rendered HTML (repo tree, README, blobs)
- * while ALWAYS keeping core-*.js (so <include-fragment> Release Assets, login,
- * dropdowns, and issues keep working). */
+ * while ALWAYS keeping core-*.js (and keeping index-*.js on login/issues/pulls). */
 static bool light_skip_github_bundle(const char *page_url, const char *script_url)
 {
     if (!script_url || !*script_url)
@@ -1218,6 +1264,10 @@ static bool light_skip_github_bundle(const char *page_url, const char *script_ur
         strncmp(name, "blackbird-", 10) == 0 || strncmp(name, "global-create-menu-", 19) == 0 ||
         strncmp(name, "sponsors-", 9) == 0 || strncmp(name, "marketing-", 10) == 0 ||
         strncmp(name, "high-contrast-cookie-", 21) == 0)
+        return true;
+    /* Logged-in Rolldown cohort bundles everything under index-*.js (1.5 MB + 380 chunks);
+     * skip it on read-only repo browse pages where SSR HTML + our sidebar/fragment patch suffice. */
+    if (strncmp(name, "index-", 6) == 0 && is_github_read_repo_page(page_url))
         return true;
     /* On /releases and /tags, Release Assets load via <include-fragment> in core-*.js;
      * skipping repo-*.js avoids compiling 32 React modules (~2.7 MB). */
@@ -1236,7 +1286,7 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
     const char *src = attr(el, "src");
     if (s->dv->light_mode && src &&
         (light_skip_tracker_url(src) || light_skip_github_bundle(s->dv->base, src))) {
-        if (strstr(src, "/code-view-") != NULL)
+        if (strstr(src, "/code-view-") != NULL || strstr(src, "/index-") != NULL)
             s->light_gh_code_view_skipped = true;
         return;
     }
