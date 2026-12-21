@@ -1158,6 +1158,32 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "quantserve.com/") != NULL;
 }
 
+/* On PowerPC G3 in Light mode, skip GitHub's multi-MB React hydration & cloud-IDE
+ * bundles that duplicate already server-rendered HTML (repo tree, README, blobs)
+ * while ALWAYS keeping core-*.js (so <include-fragment> Release Assets, login,
+ * dropdowns, and issues keep working). */
+static bool light_skip_github_bundle(const char *page_url, const char *script_url)
+{
+    if (!script_url || !*script_url)
+        return false;
+    const char *assets = strstr(script_url, "github.githubassets.com/assets/");
+    if (!assets)
+        return false;
+    const char *name = assets + 31;
+    if (strncmp(name, "code-view-", 10) == 0 || strncmp(name, "codespaces-", 11) == 0 ||
+        strncmp(name, "copilot-", 8) == 0 || strncmp(name, "command-palette-", 16) == 0 ||
+        strncmp(name, "blackbird-", 10) == 0 || strncmp(name, "global-create-menu-", 19) == 0 ||
+        strncmp(name, "sponsors-", 9) == 0 || strncmp(name, "marketing-", 10) == 0 ||
+        strncmp(name, "high-contrast-cookie-", 21) == 0)
+        return true;
+    /* On /releases and /tags, Release Assets load via <include-fragment> in core-*.js;
+     * skipping repo-*.js avoids compiling 32 React modules (~2.7 MB). */
+    if (strncmp(name, "repo-", 5) == 0 && page_url &&
+        (strstr(page_url, "/releases") != NULL || strstr(page_url, "/tags") != NULL))
+        return true;
+    return false;
+}
+
 void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
 {
     AuDocScript *s = ctx;
@@ -1165,7 +1191,8 @@ void au_docscript_script_ready(void *ctx, AuHtmlParser *parser, AuElement *el)
     if (kind == AU_JS_SCRIPT_NONE)
         return;
     const char *src = attr(el, "src");
-    if (s->dv->light_mode && src && light_skip_tracker_url(src))
+    if (s->dv->light_mode && src &&
+        (light_skip_tracker_url(src) || light_skip_github_bundle(s->dv->base, src)))
         return;
     if (!ensure_js(s))
         return;
