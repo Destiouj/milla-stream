@@ -1,47 +1,29 @@
-/* Direct OS94Ever compressed debug-report uploader for Help -> Report a Problem.
- *
- * Uses a 2-step HTTPS handshake against https://os94ever.arph.org/api/:
- *   1. GET /api/nonce   (Milla User-Agent check -> HMAC nonce + PoW bits)
- *   2. POST /api/report (solves lightweight SHA-256 PoW, scrubs sensitive URL
- *                        queries/headers, uploads compressed-side .txt report)
- */
+/* Direct GitHub Issues REST API uploader for Mac OS 9. See github_mac.h. */
 #include "github_mac.h"
 
 #include "browser/credits.h"
-#include "core/hash.h"
 #include "mac.h"
 #include "net/headers.h"
 #include "net/net.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define REPORT_NONCE_URL "https://os94ever.arph.org/api/nonce"
-#define REPORT_POST_URL  "https://os94ever.arph.org/api/report"
-#define REPORT_MAX_BODY  64000u
+#define GITHUB_API_ISSUES_URL "https://api.github.com/repos/Destiouj/milla-stream/issues"
+#define GITHUB_MAX_BODY       64000u /* safely under GitHub's 65,536-char issue limit */
 
-typedef enum {
-    RPT_IDLE = 0,
-    RPT_NONCE,
-    RPT_POST
-} RptPhase;
-
-typedef struct ReportUpload {
-    RptPhase phase;
+typedef struct GhPost {
+    bool active;
     AuHttpTransfer *xfer;
     int status;
     AuBuf resp;
-    char *title;
-    char *summary;
-    AuBuf body;
     bool pending_done;
     bool pending_err;
     char err_msg[192];
-} ReportUpload;
+} GhPost;
 
-static ReportUpload g_rpt;
+static GhPost g_gh;
 
 /* DLOG 201 (the shared text prompt dialog in aura.r). */
 enum { DLG_OK = 1, DLG_CANCEL, DLG_TEXT, DLG_LABEL, DLG_CASE };
@@ -79,10 +61,17 @@ static char *prompt_line(const char *prompt, const char *initial)
     return out;
 }
 
+static bool option_key_down(void)
+{
+    uint8_t k[16];
+    GetKeys(k);
+    return (k[7] & 0x04) != 0; /* virtual key code 0x3A (Option) */
+}
+
 static void show_err(const char *msg)
 {
     Str255 p;
-    mac_pstr(msg ? msg : "Could not upload debug report.", p);
+    mac_pstr(msg ? msg : "Could not post GitHub issue.", p);
     ParamText(p, (ConstStringPtr) "\p", (ConstStringPtr) "\p", (ConstStringPtr) "\p");
     InitCursor();
     StopAlert(132, NULL);
@@ -91,21 +80,11 @@ static void show_err(const char *msg)
 static void show_note(const char *title, const char *body)
 {
     Str255 pt, pb;
-    mac_pstr(title ? title : "Debug Report", pt);
+    mac_pstr(title ? title : "GitHub Issue", pt);
     mac_pstr(body ? body : "", pb);
     ParamText(pt, pb, (ConstStringPtr) "\p", (ConstStringPtr) "\p");
     InitCursor();
     NoteAlert(137, NULL);
-}
-
-static void clear_payload(void)
-{
-    au_free(g_rpt.title);
-    g_rpt.title = NULL;
-    au_free(g_rpt.summary);
-    g_rpt.summary = NULL;
-    au_buf_free(&g_rpt.body);
-    au_buf_init(&g_rpt.body);
 }
 
 static void json_append_escaped(AuBuf *out, const char *s, size_t n)
@@ -131,6 +110,7 @@ static void json_append_escaped(AuBuf *out, const char *s, size_t n)
     au_buf_putc(out, '"');
 }
 
+/* Extracts a simple JSON string field value (e.g. "html_url" or "message"). */
 static bool json_extract_str(const char *json, size_t len, const char *key, char *out, size_t cap)
 {
     if (!json || !key || !out || cap < 2)
@@ -171,190 +151,157 @@ static bool json_extract_str(const char *json, size_t len, const char *key, char
     return false;
 }
 
-static bool json_extract_long(const char *json, size_t len, const char *key, long *out)
-{
-    if (!json || !key || !out)
-        return false;
-    char pat[64];
-    snprintf(pat, sizeof pat, "\"%s\"", key);
-    size_t plen = strlen(pat);
-    for (size_t i = 0; i + plen + 1 < len; i++) {
-        if (memcmp(json + i, pat, plen) != 0)
-            continue;
-        size_t j = i + plen;
-        while (j < len && (json[j] == ' ' || json[j] == '\t' || json[j] == '\r' || json[j] == '\n'))
-            j++;
-        if (j >= len || json[j] != ':')
-            continue;
-        j++;
-        while (j < len && (json[j] == ' ' || json[j] == '\t' || json[j] == '\r' || json[j] == '\n'))
-            j++;
-        if (j >= len || (!isdigit((unsigned char)json[j]) && json[j] != '-'))
-            continue;
-        *out = strtol(json + j, NULL, 10);
-        return true;
-    }
-    return false;
-}
-
-/* Scrubs sensitive URL query strings (?token=...) and Cookie/Authorization lines. */
-static void append_scrubbed_report(AuBuf *out, const char *s, size_t len, size_t cap)
-{
-    size_t i = 0;
-    while (i < len && out->len < cap) {
-        if ((i == 0 || s[i - 1] == '\n' || s[i - 1] == '\r') &&
-            ((len - i >= 14 && au_ieq(s + i, 14, "Authorization:", 14)) ||
-             (len - i >= 7 && au_ieq(s + i, 7, "Cookie:", 7)) ||
-             (len - i >= 11 && au_ieq(s + i, 11, "Set-Cookie:", 11)))) {
-            while (i < len && s[i] != ':' && out->len < cap)
-                au_buf_putc(out, s[i++]);
-            if (i < len && s[i] == ':')
-                au_buf_putc(out, s[i++]);
-            au_buf_puts(out, " [redacted]");
-            while (i < len && s[i] != '\n' && s[i] != '\r')
-                i++;
-            continue;
-        }
-        if ((len - i >= 7 && au_ieq(s + i, 7, "http://", 7)) ||
-            (len - i >= 8 && au_ieq(s + i, 8, "https://", 8))) {
-            while (i < len && out->len < cap) {
-                unsigned char c = (unsigned char)s[i];
-                if (c <= ' ' || c == '"' || c == '\'' || c == '>' || c == ')')
-                    break;
-                if (c == '?') {
-                    au_buf_puts(out, "?[redacted]");
-                    while (i < len) {
-                        unsigned char q = (unsigned char)s[i];
-                        if (q <= ' ' || q == '"' || q == '\'' || q == '>' || q == ')' || q == '#')
-                            break;
-                        i++;
-                    }
-                    continue;
-                }
-                au_buf_putc(out, s[i++]);
-            }
-            continue;
-        }
-        au_buf_putc(out, s[i++]);
-    }
-    if (i < len)
-        au_buf_puts(out, "\n[Report truncated at 64 KB]\n");
-}
-
-static bool has_zero_bits(const uint8_t digest[32], int bits)
-{
-    int full = bits / 8;
-    int rem = bits % 8;
-    for (int i = 0; i < full; i++) {
-        if (digest[i] != 0)
-            return false;
-    }
-    if (rem > 0) {
-        uint8_t mask = (uint8_t)((0xFFu << (8 - rem)) & 0xFFu);
-        if ((digest[full] & mask) != 0)
-            return false;
-    }
-    return true;
-}
-
-static unsigned long solve_pow(const char *nonce, int bits)
-{
-    if (bits < 0)
-        bits = 0;
-    if (bits > 20)
-        bits = 20;
-    char buf[128];
-    uint8_t digest[32];
-    for (unsigned long n = 0; n < 2000000UL; n++) {
-        int len = snprintf(buf, sizeof buf, "%s:%lu", nonce, n);
-        if (len <= 0)
-            break;
-        au_sha256(buf, (size_t)len, digest);
-        if (has_zero_bits(digest, bits))
-            return n;
-    }
-    return 0;
-}
-
 static void cb_response(void *ctx, AuHttpTransfer *t, const AuHttpResponse *r)
 {
     (void)ctx;
-    if (t != g_rpt.xfer)
+    if (t != g_gh.xfer)
         return;
-    g_rpt.status = r->status;
+    g_gh.status = r->status;
 }
 
 static void cb_data(void *ctx, AuHttpTransfer *t, const void *data, size_t len)
 {
     (void)ctx;
-    if (t != g_rpt.xfer)
+    if (t != g_gh.xfer)
         return;
-    if (g_rpt.resp.len < 16384u) {
+    if (g_gh.resp.len < 65536u) {
         size_t take = len;
-        if (g_rpt.resp.len + take > 16384u)
-            take = 16384u - g_rpt.resp.len;
-        au_buf_append(&g_rpt.resp, data, take);
+        if (g_gh.resp.len + take > 65536u)
+            take = 65536u - g_gh.resp.len;
+        au_buf_append(&g_gh.resp, data, take);
     }
 }
 
 static void cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
 {
     (void)ctx;
-    if (t != g_rpt.xfer)
+    if (t != g_gh.xfer)
         return;
-    g_rpt.xfer = NULL;
+    g_gh.xfer = NULL;
+    g_gh.active = false;
     if (err != AU_NET_OK) {
-        g_rpt.phase = RPT_IDLE;
-        snprintf(g_rpt.err_msg, sizeof g_rpt.err_msg, "Network error sending report: %s", au_net_error_name(err));
-        g_rpt.pending_err = true;
+        snprintf(g_gh.err_msg, sizeof g_gh.err_msg, "Network error posting to GitHub: %s", au_net_error_name(err));
+        g_gh.pending_err = true;
         return;
     }
-    g_rpt.pending_done = true;
+    g_gh.pending_done = true;
 }
 
-static void start_post_with_nonce(const char *nonce, long ts, const char *sig, unsigned long pow_val)
+void mac_github_post_issue(const char *suggested_title, const char *report, size_t report_len)
 {
+    if (!report || report_len == 0) {
+        show_err("There is no report text to upload.");
+        return;
+    }
+    if (g_gh.active) {
+        show_note("GitHub Upload In Progress", "Milla is already posting a report to Destiouj/milla-stream.");
+        return;
+    }
     AuNet *net = g_app ? au_app_net(g_app) : NULL;
     if (!net) {
-        g_rpt.phase = RPT_IDLE;
-        snprintf(g_rpt.err_msg, sizeof g_rpt.err_msg, "Network stack is not ready.");
-        g_rpt.pending_err = true;
+        show_err("Network stack is not available.");
         return;
     }
 
+    /* 1. Ensure a GitHub Personal Access Token is configured (hold Option to change). */
+    const char *saved_tok = (g_browser && g_browser->prefs.github_token) ? g_browser->prefs.github_token : "";
+    bool ask_tok = (!saved_tok[0] || option_key_down());
+    if (ask_tok) {
+        char *tok = prompt_line("GitHub token (Issues write on Destiouj/milla-stream):", saved_tok);
+        if (!tok)
+            return;
+        /* Trim surrounding whitespace */
+        char *s = tok;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+            s++;
+        size_t sl = strlen(s);
+        while (sl > 0 && (s[sl - 1] == ' ' || s[sl - 1] == '\t' || s[sl - 1] == '\r' || s[sl - 1] == '\n'))
+            sl--;
+        s[sl] = 0;
+        if (!sl) {
+            au_free(tok);
+            return;
+        }
+        au_prefs_set_str(&g_browser->prefs.github_token, s);
+        g_browser->prefs_gen++;
+        au_free(tok);
+        saved_tok = g_browser->prefs.github_token;
+    }
+
+    /* 2. Ask for the issue title. */
+    char def_title[160];
+    if (suggested_title && suggested_title[0])
+        snprintf(def_title, sizeof def_title, "%s", suggested_title);
+    else
+        snprintf(def_title, sizeof def_title, "Milla %s problem report", AU_VERSION);
+    char *title = prompt_line("GitHub issue title (Destiouj/milla-stream):", def_title);
+    if (!title)
+        return;
+    if (!title[0]) {
+        au_free(title);
+        title = au_strndup(def_title, strlen(def_title));
+    }
+
+    /* 3. Optional one-line description of what happened. */
+    char *note = prompt_line("Short description (optional, OK to skip):", "");
+    if (!note) {
+        au_free(title);
+        return;
+    }
+
+    /* 4. Assemble full report body (capped cleanly under GitHub's 65,536-char limit). */
+    AuBuf body;
+    au_buf_init(&body);
+    if (note[0]) {
+        au_buf_puts(&body, "## Summary\n\n");
+        au_buf_puts(&body, note);
+        au_buf_puts(&body, "\n\n");
+    }
+    size_t max_rep = GITHUB_MAX_BODY > body.len + 128u ? GITHUB_MAX_BODY - body.len - 128u : 0;
+    if (report_len <= max_rep) {
+        au_buf_append(&body, report, report_len);
+    } else {
+        au_buf_append(&body, report, max_rep);
+        au_buf_puts(&body, "\n```\n\n*(Report truncated to fit GitHub's 65,536-character issue limit.)*\n");
+    }
+
+    /* 5. Build JSON {"title":"...","body":"..."}. */
     AuBuf json;
     au_buf_init(&json);
-    au_buf_puts(&json, "{\"nonce\":");
-    json_append_escaped(&json, nonce, strlen(nonce));
-    au_buf_printf(&json, ",\"ts\":%ld,\"sig\":", ts);
-    json_append_escaped(&json, sig, strlen(sig));
-    au_buf_printf(&json, ",\"pow\":%lu,\"version\":", pow_val);
-    json_append_escaped(&json, AU_VERSION, strlen(AU_VERSION));
-    au_buf_puts(&json, ",\"title\":");
-    json_append_escaped(&json, g_rpt.title ? g_rpt.title : "", g_rpt.title ? strlen(g_rpt.title) : 0);
-    au_buf_puts(&json, ",\"summary\":");
-    json_append_escaped(&json, g_rpt.summary ? g_rpt.summary : "", g_rpt.summary ? strlen(g_rpt.summary) : 0);
-    au_buf_puts(&json, ",\"report\":");
-    json_append_escaped(&json, g_rpt.body.data ? g_rpt.body.data : "", g_rpt.body.len);
+    au_buf_puts(&json, "{\"title\":");
+    json_append_escaped(&json, title, strlen(title));
+    au_buf_puts(&json, ",\"body\":");
+    json_append_escaped(&json, body.data ? body.data : "", body.len);
     au_buf_putc(&json, '}');
+    au_buf_free(&body);
+    au_free(title);
+    au_free(note);
 
-    au_buf_free(&g_rpt.resp);
-    au_buf_init(&g_rpt.resp);
-    g_rpt.status = 0;
-    g_rpt.pending_done = false;
-    g_rpt.pending_err = false;
-    g_rpt.phase = RPT_POST;
+    /* 6. POST directly to GitHub REST API (zero React, zero stylesheets!). */
+    au_buf_free(&g_gh.resp);
+    au_buf_init(&g_gh.resp);
+    g_gh.status = 0;
+    g_gh.pending_done = false;
+    g_gh.pending_err = false;
+    g_gh.err_msg[0] = 0;
 
     AuHttpRequest rq;
-    au_http_request_init(&rq, REPORT_POST_URL);
+    au_http_request_init(&rq, GITHUB_API_ISSUES_URL);
     rq.method = "POST";
     rq.dest = AU_DEST_EMPTY;
     rq.mode = AU_MODE_NO_CORS;
     rq.no_cache = true;
     rq.omit_credentials = true;
-    rq.allow_http_fallback = false;
-    rq.total_timeout_ms = 25000;
-    au_headers_add(&rq.headers, "Accept", "application/json");
+    rq.total_timeout_ms = 30000;
+
+    AuBuf auth;
+    au_buf_init(&auth);
+    au_buf_puts(&auth, "Bearer ");
+    au_buf_puts(&auth, saved_tok);
+    au_headers_add(&rq.headers, "Authorization", au_buf_cstr(&auth));
+    au_buf_free(&auth);
+    au_headers_add(&rq.headers, "Accept", "application/vnd.github+json");
+    au_headers_add(&rq.headers, "X-GitHub-Api-Version", "2022-11-28");
     rq.body = au_body_from_bytes(json.data, json.len, "application/json");
     au_buf_free(&json);
 
@@ -364,168 +311,65 @@ static void start_post_with_nonce(const char *nonce, long ts, const char *sig, u
     cb.data = cb_data;
     cb.done = cb_done;
 
-    g_rpt.xfer = au_http_start(net, &rq, &cb);
+    g_gh.active = true;
+    g_gh.xfer = au_http_start(net, &rq, &cb);
     au_http_request_free(&rq);
-    if (!g_rpt.xfer) {
-        g_rpt.phase = RPT_IDLE;
-        snprintf(g_rpt.err_msg, sizeof g_rpt.err_msg, "Could not start HTTPS upload to os94ever.arph.org.");
-        g_rpt.pending_err = true;
-    }
-}
-
-void mac_github_post_issue(const char *suggested_title, const char *report, size_t report_len)
-{
-    if (!report || report_len == 0) {
-        show_err("There is no report text to upload.");
-        return;
-    }
-    if (g_rpt.phase != RPT_IDLE) {
-        show_note("Upload In Progress", "Milla is already sending a debug report to os94ever.arph.org.");
-        return;
-    }
-    AuNet *net = g_app ? au_app_net(g_app) : NULL;
-    if (!net) {
-        show_err("Network stack is not ready yet.");
-        return;
-    }
-
-    char def_title[128];
-    if (suggested_title && suggested_title[0])
-        snprintf(def_title, sizeof def_title, "%s", suggested_title);
-    else
-        snprintf(def_title, sizeof def_title, "Milla %s problem report", AU_VERSION);
-    char *title = prompt_line("Report title (sent to OS94Ever):", def_title);
-    if (!title)
-        return;
-    if (!title[0]) {
-        au_free(title);
-        title = au_strndup(def_title, strlen(def_title));
-    }
-
-    char *summary = prompt_line("Short description (optional, OK to skip):", "");
-    if (!summary) {
-        au_free(title);
-        return;
-    }
-
-    clear_payload();
-    g_rpt.title = title;
-    g_rpt.summary = summary;
-    append_scrubbed_report(&g_rpt.body, report, report_len, REPORT_MAX_BODY);
-
-    au_buf_free(&g_rpt.resp);
-    au_buf_init(&g_rpt.resp);
-    g_rpt.status = 0;
-    g_rpt.pending_done = false;
-    g_rpt.pending_err = false;
-    g_rpt.err_msg[0] = 0;
-    g_rpt.phase = RPT_NONCE;
-
-    AuHttpRequest rq;
-    au_http_request_init(&rq, REPORT_NONCE_URL);
-    rq.dest = AU_DEST_EMPTY;
-    rq.mode = AU_MODE_NO_CORS;
-    rq.no_cache = true;
-    rq.omit_credentials = true;
-    rq.allow_http_fallback = false;
-    rq.total_timeout_ms = 15000;
-    au_headers_add(&rq.headers, "Accept", "application/json");
-
-    AuHttpCallbacks cb;
-    memset(&cb, 0, sizeof cb);
-    cb.response = cb_response;
-    cb.data = cb_data;
-    cb.done = cb_done;
-
-    g_rpt.xfer = au_http_start(net, &rq, &cb);
-    au_http_request_free(&rq);
-    if (!g_rpt.xfer) {
-        g_rpt.phase = RPT_IDLE;
-        clear_payload();
-        show_err("Could not connect to os94ever.arph.org.");
+    if (!g_gh.xfer) {
+        g_gh.active = false;
+        show_err("Could not start HTTPS request to api.github.com.");
     }
 }
 
 bool mac_github_busy(void)
 {
-    return g_rpt.phase != RPT_IDLE;
+    return g_gh.active;
 }
 
 void mac_github_idle(void)
 {
-    if (g_rpt.pending_err) {
+    if (g_gh.pending_err) {
         char msg[192];
-        snprintf(msg, sizeof msg, "%s", g_rpt.err_msg);
-        g_rpt.pending_err = false;
-        g_rpt.phase = RPT_IDLE;
-        clear_payload();
-        au_buf_free(&g_rpt.resp);
-        au_buf_init(&g_rpt.resp);
+        snprintf(msg, sizeof msg, "%s", g_gh.err_msg);
+        g_gh.pending_err = false;
+        au_buf_free(&g_gh.resp);
+        au_buf_init(&g_gh.resp);
         show_err(msg);
         return;
     }
-    if (!g_rpt.pending_done)
-        return;
-    g_rpt.pending_done = false;
-
-    const char *js = g_rpt.resp.data ? g_rpt.resp.data : "";
-    size_t jlen = g_rpt.resp.len;
-
-    if (g_rpt.phase == RPT_NONCE) {
-        if (g_rpt.status == 200) {
-            char nonce[64], sig[128];
-            long ts = 0, bits = 12;
-            if (json_extract_str(js, jlen, "nonce", nonce, sizeof nonce) &&
-                json_extract_str(js, jlen, "sig", sig, sizeof sig) &&
-                json_extract_long(js, jlen, "ts", &ts)) {
-                (void)json_extract_long(js, jlen, "bits", &bits);
-                unsigned long pow_val = solve_pow(nonce, (int)bits);
-                start_post_with_nonce(nonce, ts, sig, pow_val);
-                return;
-            }
-        }
-        char api_err[128] = "";
-        json_extract_str(js, jlen, "error", api_err, sizeof api_err);
-        g_rpt.phase = RPT_IDLE;
-        clear_payload();
-        au_buf_free(&g_rpt.resp);
-        au_buf_init(&g_rpt.resp);
-        char msg[220];
-        if (api_err[0])
-            snprintf(msg, sizeof msg, "OS94Ever rejected report handshake (HTTP %d): %s", g_rpt.status, api_err);
-        else
-            snprintf(msg, sizeof msg, "OS94Ever report handshake failed (HTTP %d).", g_rpt.status);
-        show_err(msg);
-        return;
-    }
-
-    if (g_rpt.phase == RPT_POST) {
-        g_rpt.phase = RPT_IDLE;
-        clear_payload();
-        if (g_rpt.status == 201 || g_rpt.status == 200) {
-            char rpt_id[64];
-            if (json_extract_str(js, jlen, "id", rpt_id, sizeof rpt_id)) {
-                mac_put_scrap(rpt_id, strlen(rpt_id));
-                char msg[256];
+    if (g_gh.pending_done) {
+        g_gh.pending_done = false;
+        const char *js = g_gh.resp.data ? g_gh.resp.data : "";
+        size_t jlen = g_gh.resp.len;
+        if (g_gh.status == 201) {
+            char url[256];
+            if (json_extract_str(js, jlen, "html_url", url, sizeof url)) {
+                mac_put_scrap(url, strlen(url));
+                char msg[384];
                 snprintf(msg, sizeof msg,
-                         "Debug report uploaded & compressed on os94ever.arph.org.\r\rReference ID: %s\r(Copied to "
-                         "clipboard.)",
-                         rpt_id);
-                show_note("Report Sent", msg);
+                         "Uploaded full report to Destiouj/milla-stream:\r%s\r\r(Link copied to clipboard. Hold Option "
+                         "while clicking Post to GitHub to change your token.)",
+                         url);
+                show_note("GitHub Issue Created", msg);
             } else {
-                show_note("Report Sent", "Debug report uploaded to os94ever.arph.org.");
+                show_note("GitHub Issue Created", "Full report was uploaded to Destiouj/milla-stream.");
             }
         } else {
-            char api_err[128] = "";
-            json_extract_str(js, jlen, "error", api_err, sizeof api_err);
+            char api_msg[128];
+            api_msg[0] = 0;
+            json_extract_str(js, jlen, "message", api_msg, sizeof api_msg);
+            if ((g_gh.status == 401 || g_gh.status == 403) && g_browser) {
+                /* Clear invalid/expired token so next attempt prompts for a new one. */
+                au_prefs_set_str(&g_browser->prefs.github_token, "");
+                g_browser->prefs_gen++;
+            }
             char msg[220];
-            if (api_err[0])
-                snprintf(msg, sizeof msg, "OS94Ever rejected report (HTTP %d): %s", g_rpt.status, api_err);
+            if (api_msg[0])
+                snprintf(msg, sizeof msg, "GitHub rejected the issue (HTTP %d): %s", g_gh.status, api_msg);
             else
-                snprintf(msg, sizeof msg, "OS94Ever rejected report (HTTP %d).", g_rpt.status);
+                snprintf(msg, sizeof msg, "GitHub rejected the issue (HTTP %d).", g_gh.status);
             show_err(msg);
         }
-        au_buf_free(&g_rpt.resp);
-        au_buf_init(&g_rpt.resp);
+        au_buf_free(&g_gh.resp);
+        au_buf_init(&g_gh.resp);
     }
 }

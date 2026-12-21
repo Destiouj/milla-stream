@@ -30,8 +30,8 @@ static const AuDevWinKindInfo kinds[AU_DEVWIN_KINDS] = {
      true,
      false,
      false,
-     {"This is all that Copy, Save and Send take. No cookies, tokens, passwords or history are included.",
-      "Use Send to OS94Ever for instant compressed debug log upload (no GitHub account needed)."}},
+     {"This is all that Copy, Save and Post take. No cookies, tokens, passwords or history are included.",
+      "Use Post to GitHub for instant full-log upload to github.com/Destiouj/milla-v/issues"}},
 };
 
 static const AuDevWinButton text_buttons[] = {{AU_DEVWIN_COPY_ALL, "Copy All", 80}, {AU_DEVWIN_FIND, "Find...", 66}};
@@ -43,7 +43,7 @@ static const AuDevWinButton status_buttons[] = {
     {AU_DEVWIN_COPY_ALL, "Copy All", 80}, {AU_DEVWIN_FIND, "Find...", 66}, {AU_DEVWIN_REFRESH, "Refresh", 76}};
 static const AuDevWinButton report_buttons[] = {{AU_DEVWIN_COPY_ALL, "Copy Report", 96},
                                                 {AU_DEVWIN_SAVE, "Save...", 72},
-                                                {AU_DEVWIN_POST_ISSUE, "Send to OS94Ever...", 136},
+                                                {AU_DEVWIN_POST_ISSUE, "Post to GitHub...", 124},
                                                 {AU_DEVWIN_OPEN_ISSUES, "Open in Browser", 124}};
 
 static const AuDevWinToggle console_toggles[] = {{AU_DEVWIN_SHOW_ERRORS, "Errors", 62, false, true},
