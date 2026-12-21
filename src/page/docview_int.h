@@ -192,6 +192,7 @@ struct AuDocView {
     uint32_t frozen_at;  /* perf clock when it froze */
     uint32_t frozen_ms;  /* time spent frozen, all told: script timings leave it out */
     uint32_t style_yield_at; /* when a style pass last started or yielded (style_yield) */
+    uint32_t last_style_ms;  /* perf clock when update_style last ran a style pass (Light mode coalescing) */
     bool in_key;         /* au_docview_key is running: it repaints at its end (au_dv_turn_end) */
     bool settle;         /* script changed it: au_docview_settle updates and repaints what changed */
     bool id_changed;     /* an element's id attribute changed since the last style update */

@@ -38,13 +38,20 @@ static JSValue n_set_timer(JSContext *ctx, JSValueConst this_val, int argc, JSVa
             return fn;
     }
     bool light = js->doc && js->doc->light_mode;
-    /* Timers nested more than five deep are clamped to 4 ms (16 ms in Light mode). */
+    /* Timers nested more than five deep are clamped to 4 ms. In Light mode on
+     * slow CPUs (G3), clamp repeating intervals and chained timeouts harder so
+     * background polling loops (GitHub/SPAs) cannot peg CPU at 95%. */
     uint32_t nesting = js->timer_nesting + 1;
-    double nest_min = light ? 16.0 : 4.0;
-    if (nesting > 5 && ms < nest_min)
-        ms = nest_min;
-    if (magic && light && ms < 50.0)
-        ms = 50.0;
+    if (light) {
+        if (magic && ms < 250.0)
+            ms = 250.0;
+        else if (nesting > 10 && ms < 150.0)
+            ms = 150.0;
+        else if (nesting > 2 && ms < 50.0)
+            ms = 50.0;
+    } else if (nesting > 5 && ms < 4.0) {
+        ms = 4.0;
+    }
     if (js->ntimers == js->timers_cap) {
         js->timers_cap = js->timers_cap ? js->timers_cap * 2 : 16;
         js->timers = au_realloc(js->timers, js->timers_cap * sizeof *js->timers);

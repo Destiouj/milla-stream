@@ -1659,7 +1659,7 @@ bool au_docscript_run(AuDocScript *s, uint32_t budget_ms)
     PART("tasks and timers");
     if (au_js_wants_frame(s->js)) {
         double now = au_dv_now(s->dv);
-        if (!s->dv->light_mode || s->last_raf_ms == 0 || now - s->last_raf_ms >= 100.0) {
+        if (!s->dv->light_mode || s->last_raf_ms == 0 || now - s->last_raf_ms >= 250.0) {
             s->last_raf_ms = now;
             au_js_run_frame(s->js);
             ran = true;

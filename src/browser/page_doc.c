@@ -1987,8 +1987,8 @@ static bool render_held(AuPage *p)
     /* bytes > 0: a render-blocking sheet (from the head) is pending */
     bool light = p->dv && au_docview_light_mode(p->dv);
     uint32_t hold_min = light && RENDER_HOLD_MS > 400 ? 400u : RENDER_HOLD_MS;
-    uint32_t hold_max = light ? 1500u : RENDER_HOLD_MAX_MS;
-    uint32_t hold_idle = light ? 500u : RENDER_HOLD_IDLE_MS;
+    uint32_t hold_max = light ? 5000u : RENDER_HOLD_MAX_MS;
+    uint32_t hold_idle = light ? 1200u : RENDER_HOLD_IDLE_MS;
     bool wait = p->loading && doc && (!au_document_body(doc) || sheets) &&
                 (since < hold_min ||
                  (bytes > 0 && since < hold_max && t - p->hold_moved_at < hold_idle));

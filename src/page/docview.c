@@ -1744,13 +1744,15 @@ static bool light_skip_sheet_url(const AuDocView *dv, const char *url)
         strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
         strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL)
         return true;
-    /* GitHub ships 4+ color theme CSS files plus an 815 KB marketing brand sheet on
-     * every page; in Light mode keep only the active light/dark theme sheet. */
+    /* GitHub ships 18 color-theme sheets, an 819 KB brand sheet, and 10+ React
+     * *.module.css chunks (~1.25 MB) plus tailwind utility bloat on every page.
+     * In Light mode keep only the active theme + core SSR layout sheets. */
     if (strstr(url, "github.githubassets.com/assets/") != NULL) {
-        if (strstr(url, "/primer-react-brand-css.") != NULL || strstr(url, "/light_high_contrast-") != NULL ||
-            strstr(url, "/dark_high_contrast-") != NULL || strstr(url, "/light_colorblind") != NULL ||
-            strstr(url, "/dark_colorblind") != NULL || strstr(url, "/light_tritanopia") != NULL ||
-            strstr(url, "/dark_tritanopia") != NULL || strstr(url, "/dark_dimmed") != NULL)
+        if (strstr(url, ".module.css") != NULL || strstr(url, "/tailwind-") != NULL ||
+            strstr(url, "/light_high_contrast-") != NULL || strstr(url, "/dark_high_contrast-") != NULL ||
+            strstr(url, "/light_colorblind") != NULL || strstr(url, "/dark_colorblind") != NULL ||
+            strstr(url, "/light_tritanopia") != NULL || strstr(url, "/dark_tritanopia") != NULL ||
+            strstr(url, "/dark_dimmed") != NULL)
             return true;
         if (!dv->dark && strstr(url, "/dark-") != NULL)
             return true;
@@ -1814,7 +1816,19 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
     } else {
         const char *href = attr(el, "href");
         char *abs = href ? au_url_resolve_dup(dv->base, href) : NULL;
-        if (abs && dv->light_mode && light_skip_sheet_url(dv, abs)) {
+        bool dup_sheet = false;
+        if (abs && dv->light_mode) {
+            for (uint32_t i = 0; i < dv->nslots; i++) {
+                if (i == index || dv->slots[i].scope != s->scope || !dv->slots[i].src || dv->slots[i].src->failed ||
+                    !dv->slots[i].src->url)
+                    continue;
+                if (strcmp(dv->slots[i].src->url, abs) == 0) {
+                    dup_sheet = true;
+                    break;
+                }
+            }
+        }
+        if (abs && dv->light_mode && (dup_sheet || light_skip_sheet_url(dv, abs))) {
             s->src->url = abs;
             s->src->failed = true;
             s->src->event = 1;
@@ -1830,7 +1844,8 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
             s->src->failed = true;
         }
     }
-    sheets_changed(dv, s->scope);
+    if (s->src->sheet)
+        sheets_changed(dv, s->scope);
 }
 
 /* Finds new <style>, <link rel=stylesheet>, <base> and <title> elements,
@@ -2261,6 +2276,18 @@ static bool update_style(AuDocView *dv)
         prune_slots(dv);
         scan_document(dv, !dv->parsing);
     }
+    /* In Light mode on slow CPUs (G3), coalesce intermediate restyles while
+     * stylesheets are still streaming in or scripts are still churning during
+     * load — avoids 20-35 back-to-back full-document restyles. */
+    if (dv->light_mode && dv->layout_ran && !dv->tree_dirty && !dv->viewport_restyle && dv->last_style_ms) {
+        uint32_t since_style = dv->style_yield_at - dv->last_style_ms;
+        if (au_docview_sheets_pending(dv, NULL)) {
+            if (since_style < 1200u)
+                return false;
+        } else if ((dv->parsing || (dv->script && au_docscript_busy(dv->script))) && since_style < 400u) {
+            return false;
+        }
+    }
     if (dv->sheets_dirty) {
         rebuild_resolver(dv);
         dv->sheets_dirty = false;
@@ -2274,8 +2301,10 @@ static bool update_style(AuDocView *dv)
     }
     bool any_style = dv->viewport_restyle || dv->style_all || dv->tree_dirty || dv->restyle_needed;
     uint32_t styled0 = any_style ? au_css_resolver_styled_count(dv->resolver) : 0;
-    if (any_style)
+    if (any_style) {
         dv->stats.style_passes++;
+        dv->last_style_ms = perf_now(dv);
+    }
     if (dv->viewport_restyle && !dv->style_all && !dv->tree_dirty) {
         /* Only the viewport changed: the document is the same, so the
          * layout compares each box's style and keeps the box tree unless
@@ -2448,7 +2477,9 @@ DV_ENTRY(bool, update, (AuDocView * dv), (dv))
         au_perf_add(&dv->perf, AU_PERF_LAYOUT, t2 - t1, NULL, t2);
     if (changed)
         dv->layout_ran = true;
-    if (!style_work && !changed && dv->finished_reported && !dv->sheets_packed && !au_docview_loading(dv))
+    if (!style_work && !changed && !dv->sheets_packed &&
+        (dv->light_mode ? (!dv->parsing && !au_docview_sheets_pending(dv, NULL))
+                        : (dv->finished_reported && !au_docview_loading(dv))))
         pack_when_quiet(dv);
     if (dv->nframes)
         au_frames_layout(dv);
