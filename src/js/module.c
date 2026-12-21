@@ -66,32 +66,43 @@ static ModSrc *find_src(Modules *m, const char *url)
     return NULL;
 }
 
-/* Resolves a module specifier against a base URL: import map first, then
- * URLs and relative references; bare specifiers fail. Returns an
- * au_alloc'd URL or NULL. */
+/* Resolves a module specifier against a base URL: resolve URL-like
+ * specifiers first so import map entries keyed by full URL (e.g.
+ * GitHub's Rolldown chunk remapping) match relative "./chunk.js" imports,
+ * then check bare specifiers against the import map. */
 static char *resolve_spec(AuJs *js, const char *spec, const char *base)
 {
     Modules *m = M(js);
-    for (uint32_t i = 0; i < m->nmap; i++) {
-        const char *from = m->map[i * 2], *to = m->map[i * 2 + 1];
-        size_t fl = strlen(from);
-        if (!strcmp(spec, from))
-            return au_strndup(to, strlen(to));
-        if (fl && from[fl - 1] == '/' && !strncmp(spec, from, fl)) {
-            AuBuf b;
-            au_buf_init(&b);
-            au_buf_puts(&b, to);
-            au_buf_puts(&b, spec + fl);
-            return au_buf_take(&b, NULL);
+    bool rel = spec[0] == '/' || !strncmp(spec, "./", 2) || !strncmp(spec, "../", 3);
+    char *resolved = NULL;
+    JsUrl u;
+    if (rel ? js_url_parse(spec, base, &u) : js_url_parse(spec, NULL, &u)) {
+        resolved = au_strndup(u.href, strlen(u.href));
+        js_url_free(&u);
+    }
+    const char *keys[2] = {resolved, spec};
+    for (int k = 0; k < 2; k++) {
+        const char *key = keys[k];
+        if (!key)
+            continue;
+        for (uint32_t i = 0; i < m->nmap; i++) {
+            const char *from = m->map[i * 2], *to = m->map[i * 2 + 1];
+            size_t fl = strlen(from);
+            if (!strcmp(key, from)) {
+                au_free(resolved);
+                return au_strndup(to, strlen(to));
+            }
+            if (fl && from[fl - 1] == '/' && !strncmp(key, from, fl)) {
+                AuBuf b;
+                au_buf_init(&b);
+                au_buf_puts(&b, to);
+                au_buf_puts(&b, key + fl);
+                au_free(resolved);
+                return au_buf_take(&b, NULL);
+            }
         }
     }
-    bool rel = spec[0] == '/' || !strncmp(spec, "./", 2) || !strncmp(spec, "../", 3);
-    JsUrl u;
-    if (rel ? !js_url_parse(spec, base, &u) : !js_url_parse(spec, NULL, &u))
-        return NULL;
-    char *r = au_strndup(u.href, strlen(u.href));
-    js_url_free(&u);
-    return r;
+    return resolved;
 }
 
 static char *normalize(JSContext *ctx, const char *base, const char *name, void *opaque)
