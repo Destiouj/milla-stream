@@ -12,10 +12,10 @@
 #include <string.h>
 
 /* Strictly HTTPS + Post-Quantum (SLH-DSA-SHA2-128s) signed build list.
- * Classic Mac OS 9 browsers keep using plain http://os94ever.arph.org/
- * while Milla's in-app updater downloads ONLY over HTTPS and verifies
- * key-start, key-end, SLH-DSA signature, anti-rollback seq, and SHA-256. */
-#define UPDATER_MANIFEST_URL "https://os94ever.arph.org/signed-updates.txt"
+ * Hosted directly on GitHub Releases so every CI build is 100% automatic
+ * with zero manual portal sync; Milla verifies key-start, key-end, SLH-DSA
+ * signature, anti-rollback seq, and SHA-256 on every download. */
+#define UPDATER_MANIFEST_URL "https://github.com/Destiouj/milla-stream/releases/latest/download/signed-updates.txt"
 #define UPDATER_MAX_BUILDS   24
 #define UPDATER_POPUP_MENU   164
 

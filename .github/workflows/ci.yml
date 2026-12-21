@@ -74,12 +74,12 @@ jobs:
 
   pages:
     name: Deploy HTTP Download Page
-    needs: ppc
+    needs: [ppc, release]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write
     environment:
@@ -116,19 +116,27 @@ jobs:
             KEY_FILE="$RUNNER_TEMP/milla_pq.key"
             printf '%s\n' "$MILLA_PQ_SIGNING_KEY" | tr -d ' \r\n' > "$KEY_FILE"
             chmod 600 "$KEY_FILE"
-            if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "https://os94ever.arph.org/signed-updates.txt" && \
-               python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
-                 --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
-              python3 -c 'import re,shutil,sys; g=lambda p:int((re.search(r"^seq\|(\d+)",open(p,encoding="utf-8").read(),re.M) or [0,0])[1]); shutil.copyfile(sys.argv[1],sys.argv[2]) if g(sys.argv[1])>g(sys.argv[2]) else None' "$RUNNER_TEMP/live-signed.txt" "_site/signed-updates.txt"
-            fi
+            for LIVE_URL in \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/signed-updates.txt" \
+              "https://os94ever.arph.org/signed-updates.txt"; do
+              if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "$LIVE_URL" && \
+                 python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
+                   --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
+                python3 -c 'import re,shutil,sys; g=lambda p:int((re.search(r"^seq\|(\d+)",open(p,encoding="utf-8").read(),re.M) or [0,0])[1]); shutil.copyfile(sys.argv[1],sys.argv[2]) if g(sys.argv[1])>g(sys.argv[2]) else None' "$RUNNER_TEMP/live-signed.txt" "_site/signed-updates.txt"
+              fi
+              rm -f "$RUNNER_TEMP/live-signed.txt"
+            done
             CUR_NOTES=$(git log -1 --pretty=%s)
+            APP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/Milla-${VERSION}.app.bin"
             python3 tools/sign-updates.py approve "${VERSION}" \
               --local "_site/files/app/Milla-${VERSION}.app.bin" \
+              --url "$APP_URL" \
               --sha "${SHA:0:7}" \
               --notes "$CUR_NOTES" \
               --key "$KEY_FILE" \
               --file _site/signed-updates.txt
-            rm -f "$KEY_FILE" "$RUNNER_TEMP/live-signed.txt"
+            rm -f "$KEY_FILE"
+            gh release upload "v${VERSION}" _site/signed-updates.txt --repo "$GITHUB_REPOSITORY" --clobber
           fi
           cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
           cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
@@ -360,7 +368,7 @@ jobs:
           manifest = [
               "# Milla Mac OS 9 in-app updater manifest",
               "# version|sha|date|size|url (optional #notes|<changelog> line follows)",
-              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|http://os94ever.arph.org/files/app/Milla-{cur_ver}.app.bin",
+              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|https://github.com/{repo}/releases/download/v{cur_ver}/Milla-{cur_ver}.app.bin",
           ]
           if cur_notes:
               manifest.append(f"#notes|{cur_notes}")
@@ -439,7 +447,7 @@ jobs:
                           sha7 = msha.group(1) if msha else tag
                           rnotes = fmt_notes(rel.get("body") or "") or fmt_notes(git_msg(sha7)) or fmt_notes(title)
                           manifest.append(
-                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|http://os94ever.arph.org/files/app/{app_name}"
+                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|https://github.com/{repo}/releases/download/v{ver_str}/{app_name}"
                           )
                           if rnotes:
                               manifest.append(f"#notes|{rnotes}")

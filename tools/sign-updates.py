@@ -509,7 +509,7 @@ def cmd_approve(args):
             return 1
         seq, allows, denies = info["seq"], info["allows"], info["denies"]
 
-    url = args.url or f"https://os94ever.arph.org/files/app/Milla-{args.version}.app.bin"
+    url = args.url or f"https://github.com/Destiouj/milla-stream/releases/download/v{args.version}/Milla-{args.version}.app.bin"
     if not url.startswith("https://"):
         print("Error: updater download URL must be https://", file=sys.stderr)
         return 1
