@@ -1160,20 +1160,54 @@ void mac_updater_idle(void)
     }
 }
 
+static OSErr relaunch_via_finder(const FSSpec *app_spec)
+{
+    OSType finder = 'MACS';
+    AEAddressDesc target = {typeNull, NULL};
+    AppleEvent ae = {typeNull, NULL};
+    AppleEvent reply = {typeNull, NULL};
+    AEDescList list = {typeNull, NULL};
+    OSErr err = AECreateDesc(typeApplSignature, &finder, sizeof finder, &target);
+    if (err != noErr)
+        return err;
+    err = AECreateAppleEvent(kCoreEventClass, kAEOpenDocuments, &target, kAutoGenerateReturnID, kAnyTransactionID, &ae);
+    if (err == noErr)
+        err = AECreateList(NULL, 0, false, &list);
+    if (err == noErr)
+        err = AEPutPtr(&list, 0, typeFSS, app_spec, sizeof *app_spec);
+    if (err == noErr)
+        err = AEPutParamDesc(&ae, keyDirectObject, &list);
+    if (err == noErr)
+        err = AESend(&ae, &reply, kAENoReply, kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
+    AEDisposeDesc(&list);
+    AEDisposeDesc(&reply);
+    AEDisposeDesc(&ae);
+    AEDisposeDesc(&target);
+    return err;
+}
+
 void mac_updater_finish_relaunch(void)
 {
     if (!g_up.relaunch_pending)
         return;
     g_up.relaunch_pending = false;
+    FlushVol(NULL, g_up.relaunch_spec.vRefNum);
+    FSSpec fresh;
+    if (FSMakeFSSpec(g_up.relaunch_spec.vRefNum, g_up.relaunch_spec.parID, g_up.relaunch_spec.name, &fresh) != noErr)
+        fresh = g_up.relaunch_spec;
+    /* Queue 'odoc' to Finder with kAENoReply (does not yield), then ExitToShell()
+     * immediately so Process Manager frees our 64 MB partition before Finder
+     * launches the new Milla; LaunchApplication without launchContinue fails
+     * with memFullErr (-108) on 164 MB machines because it allocates the new
+     * partition before freeing the caller's. */
+    if (relaunch_via_finder(&fresh) == noErr)
+        ExitToShell();
     LaunchParamBlockRec lp;
     memset(&lp, 0, sizeof lp);
     lp.launchBlockID = extendedBlock;
     lp.launchEPBLength = extendedBlockLen;
-    /* Chain-launch WITHOUT launchContinue: Mac OS 9 Process Manager terminates
-     * the old Milla process FIRST, freeing its entire RAM partition and closing
-     * Milla.old's resource fork, then launches the new Milla in that memory. */
-    lp.launchControlFlags = (LaunchFlags)0x0800; /* launchNoFileFlags */
-    lp.launchAppSpec = &g_up.relaunch_spec;
+    lp.launchControlFlags = (LaunchFlags)(launchContinue | launchNoFileFlags | launchUseMinimum);
+    lp.launchAppSpec = &fresh;
     (void)LaunchApplication(&lp);
 }
 
