@@ -1,13 +1,14 @@
 # Build the Mac OS 9 application on every push to main and every pull request,
-# and publish a GitHub Release on pushes to main (or manual runs).
+# and publish a GitHub Release + PQ-signed updater manifest on pushes to main
+# (or manual runs).
 #
-#   ppc       the Mac OS 9 application and the self-extracting archive
+#   ppc       the Mac OS 9 application and self-extracting archive
 #             (build-ppc.yml), uploaded as artifacts
-#   release   creates a GitHub Release with Aura-VERSION.hqx and
-#             Aura-VERSION.sea.bin attached
+#   release   creates a GitHub Release with Milla-VERSION.{hqx,sea.bin,app.bin}
+#   sign      signs signed-updates.txt with SLH-DSA-SHA2-128s and attaches it
+#             to the GitHub Release (portal is self-hosted on Apache)
 #
-# Nothing here needs the guest disk images, QEMU or a secret. Actions are
-# pinned to a commit; the comment names the release.
+# Actions are pinned to a commit; the comment names the release.
 name: CI
 
 on:
@@ -72,519 +73,55 @@ jobs:
               --notes "$NOTES"
           fi
 
-  pages:
-    name: Deploy HTTP Download Page
+  sign:
+    name: Sign Updater Manifest
     needs: [ppc, release]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
-      pages: write
-      id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 50
+          fetch-depth: 5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
-      - name: Configure Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - name: Build plain-HTTP portal
+      - name: Sign and upload signed-updates.txt
         env:
           GH_TOKEN: ${{ github.token }}
           MILLA_PQ_SIGNING_KEY: ${{ secrets.MILLA_PQ_SIGNING_KEY }}
           VERSION: ${{ needs.ppc.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
-          mkdir -p _site/files _site/files/old _site/files/app _site/setup _site/tmp-h264
-          echo "os94ever.arph.org" > _site/CNAME
+          if [ -z "${MILLA_PQ_SIGNING_KEY:-}" ]; then
+            echo "MILLA_PQ_SIGNING_KEY not set; skipping manifest signing."
+            exit 0
+          fi
+          WORK="$RUNNER_TEMP/signed-updates.txt"
           if [ -f signed-updates.txt ]; then
-            cp signed-updates.txt _site/signed-updates.txt
+            cp signed-updates.txt "$WORK"
           fi
-
-          cp "artifacts/Milla-${VERSION}.hqx" "_site/files/Milla-${VERSION}.hqx"
-          cp "artifacts/Milla-${VERSION}.sea.bin" "_site/files/Milla-${VERSION}.sea.bin"
-          cp "artifacts/Milla-${VERSION}.app.bin" "_site/files/app/Milla-${VERSION}.app.bin"
-
-          if [ -n "${MILLA_PQ_SIGNING_KEY:-}" ]; then
-            KEY_FILE="$RUNNER_TEMP/milla_pq.key"
-            printf '%s\n' "$MILLA_PQ_SIGNING_KEY" | tr -d ' \r\n' > "$KEY_FILE"
-            chmod 600 "$KEY_FILE"
-            for LIVE_URL in \
-              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/signed-updates.txt" \
-              "https://os94ever.arph.org/signed-updates.txt"; do
-              if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "$LIVE_URL" && \
-                 python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
-                   --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
-                python3 -c 'import re,shutil,sys; g=lambda p:int((re.search(r"^seq\|(\d+)",open(p,encoding="utf-8").read(),re.M) or [0,0])[1]); shutil.copyfile(sys.argv[1],sys.argv[2]) if g(sys.argv[1])>g(sys.argv[2]) else None' "$RUNNER_TEMP/live-signed.txt" "_site/signed-updates.txt"
-              fi
-              rm -f "$RUNNER_TEMP/live-signed.txt"
-            done
-            CUR_NOTES=$(git log -1 --pretty=%s)
-            APP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/Milla-${VERSION}.app.bin"
-            python3 tools/sign-updates.py approve "${VERSION}" \
-              --local "_site/files/app/Milla-${VERSION}.app.bin" \
-              --url "$APP_URL" \
-              --sha "${SHA:0:7}" \
-              --notes "$CUR_NOTES" \
-              --key "$KEY_FILE" \
-              --file _site/signed-updates.txt
-            rm -f "$KEY_FILE"
-            gh release upload "v${VERSION}" _site/signed-updates.txt --repo "$GITHUB_REPOSITORY" --clobber
+          if curl -fsSL -o "$RUNNER_TEMP/live-signed.txt" "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/signed-updates.txt" && \
+             python3 tools/sign-updates.py verify "$RUNNER_TEMP/live-signed.txt" \
+               --pubkey 6812262832cac28352702bdcbea47c0557533ebec0207a0c2ff1d8fea9c049cf; then
+            python3 -c 'import re,shutil,sys; g=lambda p:int((re.search(r"^seq\|(\d+)",open(p,encoding="utf-8").read(),re.M) or [0,0])[1]); shutil.copyfile(sys.argv[1],sys.argv[2]) if not __import__("os").path.exists(sys.argv[2]) or g(sys.argv[1])>g(sys.argv[2]) else None' "$RUNNER_TEMP/live-signed.txt" "$WORK"
           fi
-          cp "artifacts/Opus_Decoder_1.0.hqx" "_site/setup/Opus_Decoder_1.0.hqx"
-          cp "artifacts/Opus_Decoder_1.0.bin" "_site/setup/Opus_Decoder_1.0.bin"
-
-          # Auto-discover and mirror latest releases from all public Destiouj GitHub repos over plain HTTP
-          python3 - <<'PY' > _site/other_projects_rows.html
-          import json, os, re, html, urllib.request
-
-          owner = (os.environ.get("GITHUB_REPOSITORY") or "Destiouj/milla-stream").split("/")[0]
-          cur_repo = (os.environ.get("GITHUB_REPOSITORY") or "Destiouj/milla-stream").split("/")[-1].lower()
-          token = os.environ.get("GH_TOKEN", "")
-          auth_hdrs = {"Accept": "application/vnd.github+json", "User-Agent": "os94ever-portal-builder"}
-          anon_hdrs = {"Accept": "application/vnd.github+json", "User-Agent": "os94ever-portal-builder"}
-          if token:
-              auth_hdrs["Authorization"] = f"Bearer {token}"
-
-          def api_get(url):
-              for hdrs in (auth_hdrs, anon_hdrs):
-                  try:
-                      req = urllib.request.Request(url, headers=hdrs)
-                      with urllib.request.urlopen(req, timeout=30) as resp:
-                          return json.loads(resp.read().decode("utf-8"))
-                  except Exception:
-                      continue
-              return None
-
-          def fmt_size(n):
-              if not n or n <= 0:
-                  return ""
-              if n >= 1024 * 1024:
-                  return f"{n / (1024 * 1024):.1f} MB"
-              return f"{max(1, n // 1024)} KB"
-
-          def asset_kind(name):
-              lo = name.lower()
-              if lo.endswith(".hqx"):
-                  return "BinHex"
-              if lo.endswith((".sea.bin", ".app.bin", ".bin")):
-                  return "MacBinary"
-              if lo.endswith(".sit"):
-                  return "StuffIt"
-              if lo.endswith((".dsk", ".img", ".image", ".toast", ".iso")):
-                  return "Disk Image"
-              if lo.endswith(".exe"):
-                  return "Windows"
-              if lo.endswith(".dmg"):
-                  return "macOS"
-              if lo.endswith(".zip"):
-                  return "ZIP"
-              if lo.endswith((".tar.gz", ".tgz")):
-                  return "tar.gz"
-              return "Download"
-
-          def asset_sort_key(a):
-              lo = (a.get("name") or "").lower()
-              if lo.endswith(".hqx"):
-                  rank = 0
-              elif lo.endswith(".sea.bin"):
-                  rank = 1
-              elif lo.endswith((".app.bin", ".bin")):
-                  rank = 2
-              elif lo.endswith((".sit", ".dsk", ".img")):
-                  rank = 3
-              else:
-                  rank = 4
-              return (rank, lo)
-
-          KNOWN_META = {
-              "mac9tube": (
-                  "Mac9Tube",
-                  "Standalone native YouTube H.264 + AAC/Opus streamer for PowerPC Mac OS 9.1&ndash;9.2.2. Zero proxy, zero loopback, zero QuickTime 6.",
-                  1,
-              ),
-              "recordilla": (
-                  "Recordilla",
-                  "Standalone native H.264 + AAC + Opus streaming media player for PowerPC Mac OS 9. Zero QuickTime 6 and zero loopback proxy (optional <code>AVCDecLib</code> for G4 AltiVec).",
-                  2,
-              ),
-              "thepower9": (
-                  "The Power 9",
-                  "<b>The Powder Toy v83.0</b> falling-sand physics sandbox ported natively to PowerPC Mac OS 9.1&ndash;9.2.2 (zero SDL, native QuickDraw GWorld, offline saves).",
-                  3,
-              ),
-              "themehotel": (
-                  "Theme Hotel",
-                  "1:1 native C port of the classic Flash game <b>Theme Hotel</b> for PowerPC Mac OS 9 and Windows x64 &mdash; no Flash Player required.",
-                  4,
-              ),
-              "themehospi9": (
-                  "ThemeHospi9",
-                  "Native PowerPC Mac OS 9 port of <b>Theme Hospital</b> (CorsixTH v0.40) with native QuickDraw rendering, Sound Manager audio, and built-in <code>libsmacker</code> movie playback.",
-                  5,
-              ),
-          }
-
-          repos = api_get(f"https://api.github.com/users/{owner}/repos?per_page=100&sort=pushed") or []
-          public_repos = [
-              r for r in repos
-              if not r.get("private") and not r.get("archived") and (r.get("name") or "").lower() != cur_repo
-          ]
-          public_repos.sort(key=lambda r: (
-              KNOWN_META.get((r.get("name") or "").lower(), ("", "", 100))[2],
-              -(int(re.sub(r"\D", "", r.get("pushed_at") or "0") or "0")),
-          ))
-
-          MAX_ASSET_BYTES = 64 * 1024 * 1024
-          rows = []
-          for r in public_repos:
-              rname = r.get("name") or ""
-              rkey = rname.lower()
-              html_url = r.get("html_url") or f"https://github.com/{owner}/{rname}"
-              meta = KNOWN_META.get(rkey)
-              display_name = meta[0] if meta else rname
-              desc_html = meta[1] if meta else html.escape(r.get("description") or f"Public GitHub repository by {owner}.")
-
-              rel = api_get(f"https://api.github.com/repos/{owner}/{rname}/releases/latest")
-              if not rel:
-                  rels = api_get(f"https://api.github.com/repos/{owner}/{rname}/releases?per_page=5") or []
-                  rel = next((x for x in rels if not x.get("draft")), None)
-
-              ver_html = "&mdash;"
-              links = []
-              if rel:
-                  tag = rel.get("tag_name") or ""
-                  ver = tag[1:] if tag.startswith("v") else (tag or "latest")
-                  title = rel.get("name") or ""
-                  if not meta and title:
-                      mname = re.match(r"^([A-Za-z0-9 _-]+?)\s+v?[0-9]+\.", title)
-                      if mname:
-                          display_name = mname.group(1).strip()
-                  msha = re.search(r"\(([0-9a-f]{7})\)", title)
-                  pub_date = (rel.get("published_at") or "")[:10]
-                  ver_parts = [html.escape(ver)]
-                  if msha:
-                      ver_parts.append(f'<font size="-1">({html.escape(msha.group(1))})</font>')
-                  elif pub_date:
-                      ver_parts.append(f'<font size="-1">({html.escape(pub_date)})</font>')
-                  ver_html = "<br>".join(ver_parts)
-
-                  out_dir = os.path.join("_site", "files", rname)
-                  assets = sorted(rel.get("assets") or [], key=asset_sort_key)
-                  for a in assets:
-                      aname = a.get("name") or ""
-                      asize = int(a.get("size") or 0)
-                      aurl = a.get("browser_download_url") or ""
-                      if not aname or not aurl:
-                          continue
-                      kind = asset_kind(aname)
-                      sz = fmt_size(asize)
-                      meta_lbl = f"{kind}, {sz}" if sz else kind
-                      if asize <= MAX_ASSET_BYTES:
-                          try:
-                              os.makedirs(out_dir, exist_ok=True)
-                              dst = os.path.join(out_dir, aname)
-                              areq = urllib.request.Request(aurl, headers={"User-Agent": "os94ever-portal-builder"})
-                              with urllib.request.urlopen(areq, timeout=180) as ar, open(dst, "wb") as f:
-                                  while True:
-                                      chunk = ar.read(1 << 16)
-                                      if not chunk:
-                                          break
-                                      f.write(chunk)
-                              href = f"files/{html.escape(rname)}/{html.escape(aname)}"
-                              links.append(f'<a href="{href}"><b>{html.escape(aname)}</b></a> ({meta_lbl})')
-                              continue
-                          except Exception:
-                              pass
-                      links.append(f'<a href="{html.escape(aurl)}"><b>{html.escape(aname)}</b></a> ({meta_lbl}, HTTPS)')
-
-              if not links:
-                  links.append(f'<a href="{html.escape(html_url)}"><b>GitHub Repository</b></a> (HTTPS)')
-
-              rows.append(
-                  f'  <tr>\n'
-                  f'    <td valign="top"><a href="{html.escape(html_url)}"><b>{html.escape(display_name)}</b></a></td>\n'
-                  f'    <td valign="top" nowrap>{ver_html}</td>\n'
-                  f'    <td valign="top">{desc_html}</td>\n'
-                  f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
-                  f'  </tr>'
-              )
-
-          print("\n".join(rows))
-          PY
-
-          # Optional AVCDecLib (G4 AltiVec H.264 boost) + Legacy QuickTime 6 / H264 Classic 1.1 files
-          curl -fsSL -o _site/setup/H264_Classic_1.1.image.hqx \
-            "https://github.com/smithwicks-red/h264-classic/releases/download/v1.1/H264.Classic.1.1.image.hqx"
-          curl -fsSL -o _site/setup/H264_Decoder_1.1.hqx \
-            "https://github.com/smithwicks-red/h264-classic/releases/download/v1.1/H264.Decoder.1.1.hqx"
-          curl -fsSL -o _site/setup/H264_RELEASE_NOTES_1.1.txt \
-            "https://raw.githubusercontent.com/smithwicks-red/h264-classic/main/docs/RELEASE_NOTES-1.1.md"
-          curl -fsSL -o _site/tmp-h264/H264-Classic-1.0.zip \
-            "https://github.com/smithwicks-red/h264-classic/releases/download/v1.0/H264-Classic-1.0.zip"
-          unzip -q -j _site/tmp-h264/H264-Classic-1.0.zip -d _site/tmp-h264/unpacked
-          cp "_site/tmp-h264/unpacked/AVCDecLib.hqx" "_site/setup/AVCDecLib.hqx"
-          cp "_site/tmp-h264/unpacked/READ ME FIRST.txt" "_site/setup/H264_READ_ME_FIRST.txt"
-          rm -rf _site/tmp-h264
-
-          # Mirror up to 12 previous releases over plain HTTP + build updates.txt manifest
-          python3 - <<'PY' > _site/old_rows.html
-          import json, os, re, html, subprocess, urllib.request, datetime
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          token = os.environ["GH_TOKEN"]
-          cur_ver = os.environ["VERSION"]
-          cur_sha = os.environ["SHA"][:7]
-          cur_tag = "v" + cur_ver
-          cur_date = datetime.datetime.utcnow().strftime("%Y-%m-%d")
-          cur_app = os.path.join("_site", "files", "app", f"Milla-{cur_ver}.app.bin")
-
-          def fmt_notes(raw):
-              lines = []
-              for ln in (raw or "").splitlines():
-                  s = ln.strip()
-                  if not s or s.startswith("#") or s.startswith("**Full Changelog**"):
-                      continue
-                  lines.append(s)
-              s = "\\n".join(lines).replace("|", "/")
-              return (s[:217] + "...") if len(s) > 220 else s
-
-          def git_msg(rev):
-              try:
-                  return subprocess.check_output(["git", "log", "-1", "--pretty=%s", rev],
-                                                 text=True, stderr=subprocess.DEVNULL).strip()
-              except Exception:
-                  return ""
-
-          cur_notes = fmt_notes(git_msg("HEAD"))
-
-          manifest = [
-              "# Milla Mac OS 9 in-app updater manifest",
-              "# version|sha|date|size|url (optional #notes|<changelog> line follows)",
-              f"{cur_ver}|{cur_sha}|{cur_date}|{os.path.getsize(cur_app)}|https://github.com/{repo}/releases/download/v{cur_ver}/Milla-{cur_ver}.app.bin",
-          ]
-          if cur_notes:
-              manifest.append(f"#notes|{cur_notes}")
-
-          req = urllib.request.Request(
-              f"https://api.github.com/repos/{repo}/releases?per_page=30",
-              headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-          )
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              releases = json.loads(resp.read().decode("utf-8"))
-
-          rows = []
-          mirrored = 0
-          for rel in releases:
-              tag = rel.get("tag_name") or ""
-              if not tag or tag == cur_tag or rel.get("draft"):
-                  continue
-              date = (rel.get("published_at") or "")[:10]
-              title = rel.get("name") or tag
-              all_assets = rel.get("assets") or []
-              assets = [
-                  a for a in all_assets
-                  if a.get("name", "").endswith((".hqx", ".sea.bin"))
-                  and not a.get("name", "").startswith("Opus_Decoder")
-              ]
-              app_asset = next((a for a in all_assets if a.get("name", "").endswith(".app.bin")), None)
-              if not assets:
-                  continue
-              links = []
-              sea_local = None
-              if mirrored < 12:
-                  out_dir = os.path.join("_site", "files", "old", tag)
-                  os.makedirs(out_dir, exist_ok=True)
-                  for a in assets:
-                      name = a["name"]
-                      url = a["browser_download_url"]
-                      dst = os.path.join(out_dir, name)
-                      areq = urllib.request.Request(url, headers={"User-Agent": "os94ever-portal-builder"})
-                      with urllib.request.urlopen(areq, timeout=120) as ar, open(dst, "wb") as f:
-                          while True:
-                              chunk = ar.read(1 << 16)
-                              if not chunk:
-                                  break
-                              f.write(chunk)
-                      if name.endswith(".sea.bin"):
-                          sea_local = dst
-                      kind = "BinHex" if name.endswith(".hqx") else "MacBinary"
-                      href = f"files/old/{html.escape(tag)}/{html.escape(name)}"
-                      links.append(f'<a href="{href}"><b>{html.escape(name)}</b></a> ({kind})')
-
-                  # Also provide standalone .app.bin for in-app downgrade/switch
-                  ver_str = tag[1:] if tag.startswith("v") else tag
-                  if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ver_str):
-                      app_name = f"Milla-{ver_str}.app.bin"
-                      app_dst = os.path.join("_site", "files", "app", app_name)
-                      app_ok = False
-                      if app_asset:
-                          areq = urllib.request.Request(app_asset["browser_download_url"],
-                                                        headers={"User-Agent": "os94ever-portal-builder"})
-                          with urllib.request.urlopen(areq, timeout=120) as ar, open(app_dst, "wb") as f:
-                              while True:
-                                  chunk = ar.read(1 << 16)
-                                  if not chunk:
-                                      break
-                                  f.write(chunk)
-                          app_ok = True
-                      elif sea_local:
-                          try:
-                              subprocess.run(["python3", "tools/make-sea.py", "--extract-app", sea_local, app_dst],
-                                             check=True, stdout=subprocess.DEVNULL)
-                              app_ok = True
-                          except Exception:
-                              app_ok = False
-                      if app_ok and os.path.exists(app_dst):
-                          msha = re.search(r"\(([0-9a-f]{7})\)", title)
-                          sha7 = msha.group(1) if msha else tag
-                          rnotes = fmt_notes(rel.get("body") or "") or fmt_notes(git_msg(sha7)) or fmt_notes(title)
-                          manifest.append(
-                              f"{ver_str}|{sha7}|{date}|{os.path.getsize(app_dst)}|https://github.com/{repo}/releases/download/v{ver_str}/{app_name}"
-                          )
-                          if rnotes:
-                              manifest.append(f"#notes|{rnotes}")
-                  mirrored += 1
-              else:
-                  rel_url = rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"
-                  links.append(f'<a href="{html.escape(rel_url)}">GitHub Release</a> (HTTPS)')
-              rows.append(
-                  f'  <tr>\n'
-                  f'    <td valign="top"><b>{html.escape(tag)}</b></td>\n'
-                  f'    <td valign="top" nowrap>{html.escape(date)}</td>\n'
-                  f'    <td valign="top">{html.escape(title)}</td>\n'
-                  f'    <td valign="top" nowrap>{"<br>".join(links)}</td>\n'
-                  f'  </tr>'
-              )
-          with open(os.path.join("_site", "updates.txt"), "w", encoding="utf-8") as mf:
-              mf.write("\n".join(manifest) + "\n")
-          if not rows:
-              print('  <tr><td colspan="4">No previous builds archived yet.</td></tr>')
-          else:
-              print("\n".join(rows))
-          PY
-
-          SHORT="${SHA:0:7}"
-          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
-          cat > _site/index.html <<EOF
-          <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
-          <html>
-          <head><title>OS94Ever - Mac OS 9 Software Portal</title></head>
-          <body bgcolor="#EEEEEE" text="#111111" link="#003399" vlink="#551A8B">
-          <h1>OS94Ever</h1>
-
-          <h2>Projects</h2>
-          <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
-            <tr bgcolor="#DDDDDD">
-              <th align="left">Project</th>
-              <th align="left">Version</th>
-              <th align="left">Description</th>
-              <th align="left">Downloads</th>
-            </tr>
-            <tr>
-              <td valign="top"><a href="https://github.com/Destiouj/milla-stream"><b>Milla</b></a></td>
-              <td valign="top" nowrap>${VERSION}<br><font size="-1">(${SHORT})</font></td>
-              <td valign="top">Modern web browser for Mac OS 9.1&ndash;9.2.2 (PowerPC), forked from <a href="https://github.com/matjam/aura">Aura</a>, with native TLS 1.3, QuickJS-ng JavaScript, CSS3/Grid/Flexbox, tracker blocking, low-RAM Light mode, and the <b>Recordilla</b> live H.264/AAC/Opus streaming player built directly into the browser (zero QuickTime 6 required).</td>
-              <td valign="top" nowrap>
-                <a href="files/Milla-${VERSION}.hqx"><b>Milla-${VERSION}.hqx</b></a> (BinHex)<br>
-                <a href="files/Milla-${VERSION}.sea.bin"><b>Milla-${VERSION}.sea.bin</b></a> (MacBinary)
-              </td>
-            </tr>
-          $(cat _site/other_projects_rows.html)
-          </table>
-
-          <h2>Quick Setup</h2>
-          <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
-            <tr bgcolor="#DDDDDD">
-              <th align="left">Step</th>
-              <th align="left">Purpose</th>
-              <th align="left">Notes</th>
-            </tr>
-            <tr>
-              <td valign="top"><b>1. StuffIt Expander</b></td>
-              <td valign="top">Decoding <code>.hqx</code> and <code>.bin</code> files</td>
-              <td valign="top">Included with Mac OS 9 (check <i>Applications (Mac OS 9)</i> or <i>Internet Utilities</i>).</td>
-            </tr>
-            <tr>
-              <td valign="top"><b>2. Milla</b></td>
-              <td valign="top">Web browsing + built-in H.264/AAC/Opus streaming (zero QuickTime 6)</td>
-              <td valign="top">
-                &bull; Mac OS 9.1&ndash;9.2.2 (PowerPC) with Open Transport TCP/IP.<br>
-                &bull; Expand <b>Milla</b> and keep <code>Milla</code>, <code>Fonts</code>, <code>Licences</code>, and <code>aura-roots</code> in the same folder.<br>
-                &bull; Recordilla's live streaming player is built straight into Milla &mdash; HTTP/HTTPS MP4, M4A, and WebM Opus play directly inside the page with no external app or QuickTime 6.<br>
-                &bull; In Finder: select <b>Milla &rarr; File &rarr; Get Info &rarr; Memory</b> and raise Preferred Size (e.g. <b>32768 K</b> or <b>65536 K</b>) for heavy sites and video.
-              </td>
-            </tr>
-            <tr>
-              <td valign="top"><b>3. AVCDecLib</b><br><font size="-1">Optional (G4 AltiVec boost)</font></td>
-              <td valign="top">Faster H.264 decoding on G4 &amp; Main/High profiles</td>
-              <td valign="top">
-                Recordilla ships with a built-in H.264 decoder so video works right away. For G4 AltiVec acceleration, drop <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> into <b>System Folder:Extensions</b> and restart.
-              </td>
-            </tr>
-          </table>
-
-          <h2>Old Milla Builds</h2>
-          <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#FFFFFF">
-            <tr bgcolor="#DDDDDD">
-              <th align="left">Release</th>
-              <th align="left">Date</th>
-              <th align="left">Build</th>
-              <th align="left">Downloads (Plain HTTP)</th>
-            </tr>
-          $(cat _site/old_rows.html)
-          </table>
-
-          <h2>Legacy QuickTime 6 Setup (Optional / Older Builds)</h2>
-          <p><font size="-1">Only needed for pre-0.11.60 Milla builds, or optional embedded QuickTime playback of MP3 previews, HLS (<code>.m3u8</code>), and WebM/Opus streams.</font></p>
-          <table width="100%" border="1" cellpadding="6" cellspacing="0" bgcolor="#FFFFFF">
-            <tr bgcolor="#DDDDDD">
-              <th align="left">Component</th>
-              <th align="left">Files / Notes</th>
-            </tr>
-            <tr>
-              <td valign="top" nowrap><b>QuickTime 6.0.3</b></td>
-              <td valign="top">Available on <a href="http://macintoshgarden.org/">Macintosh Garden</a> (stock Mac OS 9.2.2 ships with QuickTime 5.0.2).</td>
-            </tr>
-            <tr>
-              <td valign="top" nowrap><b>H264 Classic 1.1</b><br><font size="-1">by <a href="https://github.com/smithwicks-red/h264-classic">Smithwicks</a></font></td>
-              <td valign="top">
-                <a href="setup/H264_Classic_1.1.image.hqx"><b>H264_Classic_1.1.image.hqx</b></a> (Disk Copy kit) &middot;
-                <a href="setup/H264_Decoder_1.1.hqx"><b>H264_Decoder_1.1.hqx</b></a> &middot;
-                <a href="setup/AVCDecLib.hqx"><b>AVCDecLib.hqx</b></a> &middot;
-                <a href="setup/H264_READ_ME_FIRST.txt">READ ME</a> &middot;
-                <a href="setup/H264_RELEASE_NOTES_1.1.txt">1.1 Notes</a>
-              </td>
-            </tr>
-            <tr>
-              <td valign="top" nowrap><b>Opus Decoder 1.0</b><br><font size="-1">libopus 1.5.2</font></td>
-              <td valign="top">
-                Place in <b>System Folder:Extensions</b>:
-                <a href="setup/Opus_Decoder_1.0.hqx"><b>Opus_Decoder_1.0.hqx</b></a> (BinHex) &middot;
-                <a href="setup/Opus_Decoder_1.0.bin"><b>Opus_Decoder_1.0.bin</b></a> (MacBinary)
-              </td>
-            </tr>
-          </table>
-
-          <hr>
-          <p><font size="-1">Updated: ${BUILD_DATE} &middot; All projects by <a href="https://github.com/Destiouj">Destiouj</a> &middot; Milla forked from <a href="https://github.com/matjam/aura">matjam/aura</a> &middot; H.264 decoder &amp; AVCDecLib by <a href="https://github.com/smithwicks-red/h264-classic">smithwicks-red/h264-classic</a> &middot; Opus decoder powered by <a href="https://opus-codec.org/">libopus</a></font></p>
-          </body>
-          </html>
-          EOF
-          rm -f _site/old_rows.html _site/other_projects_rows.html
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: _site
-      - name: Wait for artifact indexing
-        run: sleep 5
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+          KEY_FILE="$RUNNER_TEMP/milla_pq.key"
+          printf '%s\n' "$MILLA_PQ_SIGNING_KEY" | tr -d ' \r\n' > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          CUR_NOTES=$(git log -1 --pretty=%s)
+          APP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/Milla-${VERSION}.app.bin"
+          python3 tools/sign-updates.py approve "${VERSION}" \
+            --local "artifacts/Milla-${VERSION}.app.bin" \
+            --url "$APP_URL" \
+            --sha "${SHA:0:7}" \
+            --notes "$CUR_NOTES" \
+            --key "$KEY_FILE" \
+            --file "$WORK"
+          rm -f "$KEY_FILE" "$RUNNER_TEMP/live-signed.txt"
+          gh release upload "v${VERSION}" "$WORK" --repo "$GITHUB_REPOSITORY" --clobber
