@@ -35,7 +35,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define MAX_INNER_SCROLL 8
+#define MAX_INNER_SCROLL 24
 
 typedef struct InnerScroll {
     ControlHandle ctl;

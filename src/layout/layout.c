@@ -2775,13 +2775,16 @@ int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, 
 {
     if (!L || !L->root || !out || max <= 0)
         return 0;
+    const AuElement *vp_src = l_viewport_overflow_source(L);
+    int vx0 = (int)view_x, vy0 = (int)view_y;
+    int vx1 = (int)(view_x + view_w), vy1 = (int)(view_y + view_h);
     int count = 0;
     LBox *b = L->root;
     while (b && count < max) {
         if (b->kind == LK_BLOCK && (b->flags & LF_SCROLLER) && !(b->flags & LF_HIDDEN) && b != L->root &&
             b->node && au_is_element(b->node) && au_as_element(b->node)->box == b) {
             const AuElement *el = au_as_element(b->node);
-            if (!(el->ns == AU_NS_HTML && (el->tag == AU_ATOM_html || el->tag == AU_ATOM_body))) {
+            if (el != vp_src) {
                 LBlock *k = (LBlock *)b;
                 const AuStyleBox *s = b->style->box;
                 float vw = k->w - k->bw[1] - k->bw[3];
@@ -2797,11 +2800,15 @@ int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, 
                         int py0 = au_f2px(vr.y + k->bw[0]);
                         int px1 = au_f2px(vr.x + k->bw[3] + vw);
                         int py1 = au_f2px(vr.y + k->bw[0] + vh);
-                        if (px1 > (int)view_x && px0 < (int)(view_x + view_w) &&
-                            py1 > (int)view_y && py0 < (int)(view_y + view_h)) {
+                        if (px1 > vx0 && px0 < vx1 && py1 > vy0 && py0 < vy1) {
+                            /* On narrow screens (800x600), clamp the bar edge into the
+                             * visible viewport if the container overflows past it, so
+                             * the native OS 9 scrollbar stays visible and draggable. */
+                            int bx1 = px1 > vx1 ? vx1 : px1;
+                            int by1 = py1 > vy1 ? vy1 : py1;
                             if (vbar && count < max) {
-                                int r_y1 = hbar ? (py1 - 16) : py1;
-                                if (r_y1 - py0 >= 32 && px1 - px0 >= 24) {
+                                int r_y1 = hbar ? (by1 - 16) : by1;
+                                if (r_y1 - py0 >= 32 && bx1 - px0 >= 24) {
                                     int mx = au_f2px(k->sh - vh);
                                     if (mx < 1) mx = 1;
                                     int val = au_f2px(k->scroll_y);
@@ -2809,14 +2816,14 @@ int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, 
                                     if (val > mx) val = mx;
                                     out[count++] = (AuLayoutScrollBar){
                                         (uintptr_t)b->node,
-                                        {px1 - 16, py0, px1, r_y1},
+                                        {bx1 - 16, py0, bx1, r_y1},
                                         val, mx, au_f2px(vh), false
                                     };
                                 }
                             }
                             if (hbar && count < max) {
-                                int r_x1 = vbar ? (px1 - 16) : px1;
-                                if (r_x1 - px0 >= 32 && py1 - py0 >= 24) {
+                                int r_x1 = vbar ? (bx1 - 16) : bx1;
+                                if (r_x1 - px0 >= 32 && by1 - py0 >= 24) {
                                     int mx = au_f2px(k->sw - vw);
                                     if (mx < 1) mx = 1;
                                     int val = au_f2px(k->scroll_x);
@@ -2824,7 +2831,7 @@ int au_layout_scrollbars(AuLayout *L, float view_x, float view_y, float view_w, 
                                     if (val > mx) val = mx;
                                     out[count++] = (AuLayoutScrollBar){
                                         (uintptr_t)b->node,
-                                        {px0, py1 - 16, r_x1, py1},
+                                        {px0, by1 - 16, r_x1, by1},
                                         val, mx, au_f2px(vw), true
                                     };
                                 }
