@@ -2835,12 +2835,6 @@ static void begin_doc(AuPage *p, const char *url)
         au_script_memory_limits(p->env.prefs ? p->env.prefs->script_memory_kb : 0,
                                 p->env.prefs ? p->env.prefs->worker_memory_kb : 0,
                                 p->env.memory_free_kb ? p->env.memory_free_kb(p->env.ctx) : 0, &page_kb, &worker_kb);
-        if (p->env.prefs && p->env.prefs->light_mode) {
-            if (p->env.prefs->script_memory_kb == 0 && page_kb > 28u * 1024u)
-                page_kb = 28u * 1024u;
-            if (p->env.prefs->worker_memory_kb == 0 && worker_kb > 8u * 1024u)
-                worker_kb = 8u * 1024u;
-        }
         au_docview_set_script_memory(p->dv, au_memory_kb_bytes(page_kb), au_memory_kb_bytes(worker_kb));
     }
     au_docview_set_script_hints(p->dv, p->env.script_hints ? p->env.script_hints(p->env.ctx) : NULL);
