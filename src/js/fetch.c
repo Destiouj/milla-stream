@@ -518,13 +518,18 @@ static bool light_skip_fetch_url(const char *url)
         return false;
     return strstr(url, "play.google.com/log") != NULL ||
            (strstr(url, "mail.google.com/mail/u/") != NULL && strstr(url, "/log?") != NULL) ||
+           strstr(url, "waa-pa.clients6.google.com/") != NULL ||
            strstr(url, "chat-pa.clients6.google.com/") != NULL ||
            strstr(url, "dynamite-pa.clients6.google.com/") != NULL ||
            strstr(url, "addons-pa.clients6.google.com/") != NULL ||
            strstr(url, "gsuiteaddons-pa.clients6.google.com/") != NULL ||
            strstr(url, "peoplestack-pa.clients6.google.com/") != NULL ||
            strstr(url, "ogs.google.com/") != NULL || strstr(url, "chat.google.com/") != NULL ||
-           strstr(url, "hangouts.google.com/") != NULL || strstr(url, "alive.github.com/") != NULL ||
+           strstr(url, "mail.google.com/chat/") != NULL || strstr(url, "hangouts.google.com/") != NULL ||
+           strstr(url, "meet.google.com/") != NULL || strstr(url, "notifications.google.com/") != NULL ||
+           strstr(url, "contacts.google.com/widget") != NULL ||
+           strstr(url, "calendar.google.com/calendar/u/") != NULL || strstr(url, "keep.google.com/") != NULL ||
+           strstr(url, "tasks.google.com/") != NULL || strstr(url, "alive.github.com/") != NULL ||
            strstr(url, "collector.github.com/") != NULL || strstr(url, "googletagmanager.com/") != NULL ||
            strstr(url, "google-analytics.com/") != NULL || strstr(url, "browser-intake-datadoghq") != NULL;
 }

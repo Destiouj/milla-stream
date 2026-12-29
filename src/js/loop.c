@@ -45,10 +45,12 @@ static JSValue n_set_timer(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     if (light) {
         if (magic && ms < 250.0)
             ms = 250.0;
-        else if (nesting > 10 && ms < 150.0)
-            ms = 150.0;
-        else if (nesting > 2 && ms < 50.0)
-            ms = 50.0;
+        else if (nesting > 10 && ms < 200.0)
+            ms = 200.0;
+        else if (nesting > 5 && ms < 100.0)
+            ms = 100.0;
+        else if (nesting > 1 && ms < 32.0)
+            ms = 32.0;
     } else if (nesting > 5 && ms < 4.0) {
         ms = 4.0;
     }
@@ -287,6 +289,8 @@ bool au_js_run_tasks(AuJs *js, uint32_t budget_ms)
      * load). */
     if (ran) {
         js->last_ran = js_now(js);
+        if (js->doc && js->doc->light_mode)
+            js_code_expire(js);
     } else if (!js->closing) {
         bool light = js->doc && js->doc->light_mode;
         size_t step;

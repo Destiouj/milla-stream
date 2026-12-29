@@ -2303,6 +2303,8 @@ static bool update_style(AuDocView *dv)
                 return false;
         } else if ((dv->parsing || (dv->script && au_docscript_busy(dv->script))) && since_style < 400u) {
             return false;
+        } else if (!dv->struct_changed && !dv->in_key && !dv->active && since_style < 120u) {
+            return false;
         }
     }
     if (dv->sheets_dirty) {
@@ -2919,9 +2921,10 @@ DV_ENTRY(bool, mouse, (AuDocView * dv, const AuEvent *ev), (dv, ev))
         int t = ev->type == AU_EVENT_MOUSE_MOVE ? 0 : ev->type == AU_EVENT_MOUSE_DOWN ? 1 : ev->type == AU_EVENT_MOUSE_UP ? 2 : -1;
         if (t >= 0) {
             bool skip_move = false;
-            if (t == 0 && dv->light_mode && r.element == dv->hover && !dv->active) {
+            if (t == 0 && dv->light_mode && !dv->active) {
                 double now = au_dv_now(dv);
-                if (dv->last_mouse_js_ms > 0 && now - dv->last_mouse_js_ms < 50.0)
+                double min_gap = r.element == dv->hover ? 100.0 : 80.0;
+                if (dv->last_mouse_js_ms > 0 && now - dv->last_mouse_js_ms < min_gap)
                     skip_move = true;
                 else
                     dv->last_mouse_js_ms = now;
