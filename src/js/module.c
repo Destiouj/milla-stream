@@ -146,7 +146,7 @@ static JSModuleDef *compile_module(JSContext *ctx, const char *name, const char 
     if (JS_IsUninitialized(fn)) {
         fn = JS_Eval(ctx, src, len, name,
                      JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY | JS_EVAL_FLAG_NO_RESOLVE |
-                         (js_no_text_script(js, len) ? JS_EVAL_FLAG_NO_SOURCE : 0));
+                         (len >= JS_NO_TEXT_SCRIPT ? JS_EVAL_FLAG_NO_SOURCE : 0));
         if (keyed && !JS_IsException(fn))
             js_code_save(js, key, fn, len, seen);
     } else if (JS_VALUE_GET_TAG(fn) != JS_TAG_MODULE) {
