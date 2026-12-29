@@ -399,7 +399,7 @@ uint32_t mac_memory_free_kb(void)
  * when less than this would be left for the page's documents, layout and
  * images, the script gets an out-of-memory error instead, which the page
  * survives; au_alloc running out does not. */
-#define SCRIPT_RESERVE_KB (3L * 1024)
+#define SCRIPT_RESERVE_KB (12L * 1024)
 
 static bool low_memory(size_t n)
 {

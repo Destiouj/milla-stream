@@ -344,9 +344,19 @@ void au_buf_reserve(AuBuf *b, size_t extra)
     size_t need = b->len + extra + 1; /* +1 keeps room for au_buf_cstr's NUL */
     if (need <= b->cap)
         return;
-    size_t cap = b->cap ? b->cap * 2 : 32;
-    while (cap < need)
-        cap *= 2;
+    size_t cap;
+    if (b->cap >= (1u << 20)) {
+        /* Above 1 MB, grow by 25% (aligned to 64 KB) instead of doubling
+         * (avoids 4 MB -> 8 MB / 8 MB -> 16 MB spikes on low-RAM machines). */
+        cap = b->cap + b->cap / 4;
+        if (cap < need)
+            cap = need;
+        cap = (cap + 65535u) & ~(size_t)65535u;
+    } else {
+        cap = b->cap ? b->cap * 2 : 32;
+        while (cap < need)
+            cap *= 2;
+    }
     b->data = au_realloc(b->data, cap);
     b->cap = cap;
 }
