@@ -1441,7 +1441,7 @@ bool js_code_key(AuJs *js, bool module, const char *name, int line, const char *
     if (!r->settings.code || r->worker || len < JS_STORE_SCRIPT)
         return false;
     head[0] = module;
-    head[1] = len >= JS_NO_TEXT_SCRIPT;
+    head[1] = js_no_text_script(js, len);
     head[2] = (uint8_t)sizeof(void *);
     head[3] = *(const uint8_t *)&one; /* 1: little-endian */
     for (int i = 0; i < 4; i++) {
@@ -1475,8 +1475,8 @@ JSValue js_code_load(AuJs *js, const uint8_t key[AU_JS_CODE_KEY], const char *sr
         return JS_UNINITIALIZED;
     int flags = JS_READ_OBJ_BYTECODE | JS_READ_OBJ_NO_RESOLVE;
     /* without texts the bytecode names no positions in the script */
-    JSValue fn = len >= JS_NO_TEXT_SCRIPT ? JS_ReadObject(js->ctx, blob, blen, flags)
-                                          : JS_ReadObjectSource(js->ctx, blob, blen, flags, src, len);
+    JSValue fn = js_no_text_script(js, len) ? JS_ReadObject(js->ctx, blob, blen, flags)
+                                            : JS_ReadObjectSource(js->ctx, blob, blen, flags, src, len);
     au_free(blob);
     if (JS_IsException(fn)) {
         /* no memory: the caller compiles */
@@ -1493,7 +1493,7 @@ void js_code_save(AuJs *js, const uint8_t key[AU_JS_CODE_KEY], JSValueConst fn, 
 {
     AuJs *r = js->root;
     const AuJsCodeStore *s = r->settings.code;
-    bool no_text = len >= JS_NO_TEXT_SCRIPT;
+    bool no_text = js_no_text_script(js, len);
     if (!seen && !no_text && r->settings.lazy_functions >= 0)
         return; /* the next compile has the hints */
     if (r->live_bytes > r->settings.memory_limit / 4 * 3)
@@ -1715,7 +1715,7 @@ static JSValue eval_classic(AuJs *js, const char *src, size_t len, const char *u
     r->compiling = (char *)name;
     JSValue fn = JS_UNINITIALIZED;
     bool large = len >= JS_LARGE_SCRIPT;
-    bool no_text = len >= JS_NO_TEXT_SCRIPT;
+    bool no_text = js_no_text_script(js, len);
     uint32_t hash = large ? code_hash(src, len) : 0;
     if (large && r->worker) {
         /* the page compiled this script and sent its bytecode along */

@@ -514,7 +514,7 @@ void l_transform_offset(const LBlock *b, float *dx, float *dy)
 
 static void box_radii(const PCtx *P, const LBlock *b, AuRadii *r, float w, float h)
 {
-    if (P->L->flat_render) {
+    if (P->L->flat_render || P->L->light_mode) {
         memset(r, 0, sizeof *r);
         return;
     }
@@ -1148,7 +1148,7 @@ static void draw_bg_layer(PCtx *P, const AuStyle *s, const AuBgLayer *ly, AuRect
                 continue;
             }
             au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, (AuRect){x, y, tw, th},
-                          P->L->flat_render ? AU_FILTER_NEAREST : AU_FILTER_BILINEAR, 1);
+                          P->L->flat_render || P->L->light_mode ? AU_FILTER_NEAREST : AU_FILTER_BILINEAR, 1);
         }
     au_canvas_clip_pop(P->c);
 }
@@ -1273,7 +1273,7 @@ static void paint_background(PCtx *P, const AuStyle *s, const LBlock *b, AuRect 
 static void paint_shadows(PCtx *P, const AuStyle *s, AuRect box, const AuRadii *radii, bool inset)
 {
     const AuCssBlob *bs = s->rare->box_shadow;
-    if (!bs || P->L->flat_render)
+    if (!bs || P->L->flat_render || P->L->light_mode)
         return;
     uint32_t n;
     const AuCssValue *it = l_items(&bs->value, &n);
@@ -1983,7 +1983,8 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
             if (P->L->env.canvas(P->L->env.ctx, au_as_element(b->b.node), &px) == 0 && px && px->width > 0 &&
                 px->height > 0)
                 au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, cb,
-                              P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                              P->L->flat_render || P->L->light_mode ||
+                                      s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
                                   ? AU_FILTER_NEAREST
                                   : AU_FILTER_BILINEAR,
                               1);
@@ -2052,7 +2053,8 @@ static void paint_replaced(PCtx *P, LBlock *b, float ox, float oy)
                 au_canvas_group_begin(P->c, cb);
             if (ob.w > 0 && ob.h > 0)
                 au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, ob,
-                              P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                              P->L->flat_render || P->L->light_mode ||
+                                      s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
                                   ? AU_FILTER_NEAREST
                                   : AU_FILTER_BILINEAR,
                               1);
@@ -3223,6 +3225,11 @@ static void paint_inline_layer(PCtx *P, LBox *b, float ox, float oy)
      * "Hello, hello." showed a span at opacity 0 over the one that
      * replaces it. */
     float opacity = lb_anon(b) ? 1 : b->style->rare->opacity;
+    if (P->L->flat_render || P->L->light_mode) {
+        if (opacity <= 0.05f)
+            return;
+        opacity = 1;
+    }
     if (opacity <= 0)
         return;
     AuRect bounds = {ox + g->ov.x, oy + g->ov.y, g->ov.w, g->ov.h};
@@ -3556,7 +3563,7 @@ static bool paint_scaled_image(PCtx *P, LBlock *k, const AuMatrix *tm, float ox,
         P->L->env.image_use(P->L->env.ctx, r->url, au_f2px(ceilf(cb.w)), au_f2px(ceilf(cb.h)));
     const AuSurface *px = r->pixels;
     au_draw_image(P->c, px, (AuIRect){0, 0, px->width, px->height}, dst,
-                  P->L->flat_render || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
+                  P->L->flat_render || P->L->light_mode || s->inhr->image_rendering == AU_IMAGE_RENDERING_PIXELATED
                       ? AU_FILTER_NEAREST
                       : AU_FILTER_BILINEAR,
                   opacity);
@@ -3612,7 +3619,7 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
     float opacity = lb_anon(b) ? 1 : b->style->rare->opacity;
     if (k->anim && k->anim->s.opacity_set)
         opacity = k->anim->s.opacity;
-    if (P->L->flat_render) {
+    if (P->L->flat_render || P->L->light_mode) {
         if (opacity <= 0.05f) {
             P->depth--;
             return;
@@ -3625,7 +3632,7 @@ static void paint_layer(PCtx *P, LBox *b, float ox, float oy)
         return;
     }
     AuPath cpath;
-    int clipped_path = P->L->flat_render ? 0 : clip_path_shape(k, ox, oy, &cpath);
+    int clipped_path = (P->L->flat_render || P->L->light_mode) ? 0 : clip_path_shape(k, ox, oy, &cpath);
     if (clipped_path < 0) {
         P->depth--;
         return;

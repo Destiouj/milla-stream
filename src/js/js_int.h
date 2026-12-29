@@ -463,6 +463,13 @@ void js_url_free(JsUrl *u);
  * native function form. The text was a seventh of a 9.8 MB bundle's
  * compile peak and a seventh of its page's script heap afterwards. */
 #define JS_NO_TEXT_SCRIPT ((size_t)2 << 20)
+#define JS_NO_TEXT_SCRIPT_LIGHT ((size_t)128 << 10)
+
+static inline bool js_no_text_script(const AuJs *js, size_t len)
+{
+    bool light = js && js->root && js->root->doc && js->root->doc->light_mode;
+    return len >= (light ? JS_NO_TEXT_SCRIPT_LIGHT : JS_NO_TEXT_SCRIPT);
+}
 
 /* Script hints (runtime.c, "Script hints"): a script, module or text
  * given to eval or Function this long or longer compiles the functions
