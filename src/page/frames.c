@@ -688,6 +688,27 @@ static void frame_start(AuFrame *f, bool lazy_ok)
     au_free(abs);
 }
 
+/* In Light mode on Gmail, skip heavy companion/chat/meet/OneGoogle/telemetry
+ * iframes (each spawns a full child doc + QuickJS runtime eating 5-20 MB RAM)
+ * while keeping Gmail's own mail.google.com/mail/ frames and login intact. */
+static bool light_skip_bloat_frame(const char *owner_url, const char *url)
+{
+    if (!url || !*url)
+        return false;
+    if (strstr(url, "play.google.com/log") != NULL || strstr(url, "accounts.google.com/RotateCookiesPage") != NULL)
+        return true;
+    if (owner_url && strstr(owner_url, "mail.google.com/") != NULL) {
+        if (strstr(url, "chat.google.com/") != NULL || strstr(url, "mail.google.com/chat/") != NULL ||
+            strstr(url, "hangouts.google.com/") != NULL || strstr(url, "meet.google.com/") != NULL ||
+            strstr(url, "ogs.google.com/") != NULL || strstr(url, "notifications.google.com/") != NULL ||
+            strstr(url, "contacts.google.com/") != NULL || strstr(url, "calendar.google.com/calendar/u/") != NULL ||
+            strstr(url, "keep.google.com/") != NULL || strstr(url, "tasks.google.com/") != NULL ||
+            strstr(url, "addons.gsuite.google.com/") != NULL || strstr(url, "clients6.google.com/") != NULL)
+            return true;
+    }
+    return false;
+}
+
 /* frame_start's second half: loads srcdoc, or the resolved address abs. */
 static void frame_load(AuFrame *f, bool lazy_ok, const char *srcdoc, const char *type, const char *abs)
 {
@@ -740,7 +761,8 @@ static void frame_load(AuFrame *f, bool lazy_ok, const char *srcdoc, const char 
             return;
         }
     }
-    if (!abs[0] || starts_ci(abs, "about:blank") || starts_ci(abs, "javascript:")) {
+    if (!abs[0] || starts_ci(abs, "about:blank") || starts_ci(abs, "javascript:") ||
+        (o->light_mode && f->kind == FK_IFRAME && light_skip_bloat_frame(o->url, abs))) {
         drop_request(f);
         au_free(f->url);
         f->url = NULL;

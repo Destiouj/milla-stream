@@ -512,6 +512,23 @@ static JsFetch *fetch_from_args(JSContext *ctx, int argc, JSValueConst *argv, co
     return f;
 }
 
+static bool light_skip_fetch_url(const char *url)
+{
+    if (!url || !*url)
+        return false;
+    return strstr(url, "play.google.com/log") != NULL ||
+           (strstr(url, "mail.google.com/mail/u/") != NULL && strstr(url, "/log?") != NULL) ||
+           strstr(url, "chat-pa.clients6.google.com/") != NULL ||
+           strstr(url, "dynamite-pa.clients6.google.com/") != NULL ||
+           strstr(url, "addons-pa.clients6.google.com/") != NULL ||
+           strstr(url, "gsuiteaddons-pa.clients6.google.com/") != NULL ||
+           strstr(url, "peoplestack-pa.clients6.google.com/") != NULL ||
+           strstr(url, "ogs.google.com/") != NULL || strstr(url, "chat.google.com/") != NULL ||
+           strstr(url, "hangouts.google.com/") != NULL || strstr(url, "alive.github.com/") != NULL ||
+           strstr(url, "collector.github.com/") != NULL || strstr(url, "googletagmanager.com/") != NULL ||
+           strstr(url, "google-analytics.com/") != NULL || strstr(url, "browser-intake-datadoghq") != NULL;
+}
+
 /* fetchStart(method, url, headers[[n, v]...], body, credentials, mode,
  * dest, cb, opts) -> id. opts: cache, redirect, referrerPolicy
  * (numbers), referrer (a URL, or "" for none), preflight (always send
@@ -526,6 +543,8 @@ static JSValue n_fetch_start(JSContext *ctx, JSValueConst this_val, int argc, JS
     if (!f)
         return JS_EXCEPTION;
     bool policy = false;
+    if (!refusal && js->doc && js->doc->light_mode && light_skip_fetch_url(f->url))
+        refusal = "skipped in Light mode";
     if (!refusal) {
         f->id = ++js->next_fetch_id ? js->next_fetch_id : ++js->next_fetch_id;
         f->cb = JS_DupValue(ctx, argv[7]);

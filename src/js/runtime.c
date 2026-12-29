@@ -42,8 +42,15 @@ static void gc_pressure(AuJs *js, size_t more)
     bool light = js->doc && js->doc->light_mode;
     size_t reset_at = light ? limit / 2 : limit / 4 * 3;
     size_t force_at = light ? limit / 8 * 5 : limit / 8 * 7;
-    if (!js->gc_force_at || js->live_bytes < reset_at)
-        js->gc_force_at = force_at;
+    if (light && js->gc_base >= (4u << 20)) {
+        size_t step_at = js->gc_base + (4u << 20);
+        if (step_at < force_at)
+            force_at = step_at;
+    }
+    if (!js->gc_force_at || js->live_bytes < reset_at) {
+        if (!js->gc_force_at || js->gc_force_at > force_at)
+            js->gc_force_at = force_at;
+    }
     if (js->live_bytes + more <= js->gc_force_at || !js->rt)
         return;
     size_t gap = limit > js->live_bytes ? limit - js->live_bytes : 0;
@@ -51,7 +58,10 @@ static void gc_pressure(AuJs *js, size_t more)
         js->gc_force_at = (size_t)-1 / 2; /* full: no more forced collections until it empties */
         return;
     }
-    js->gc_force_at = js->live_bytes + gap / 2;
+    size_t step = gap / 2;
+    if (light && step > (3u << 20))
+        step = 3u << 20;
+    js->gc_force_at = js->live_bytes + step;
     JS_SetGCThreshold(js->rt, 0);
 }
 
@@ -1894,6 +1904,7 @@ void au_js_gc(AuJs *js)
     JS_RunGC(js->rt);
     js_drain_pending(js);
     js->gc_base = js->live_bytes;
+    js->gc_force_at = 0;
 }
 
 const char *js_limit_text(size_t limit, char *buf, size_t cap)

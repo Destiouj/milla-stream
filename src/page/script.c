@@ -1207,7 +1207,11 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "clarity.ms/") != NULL || strstr(url, "js-agent.newrelic.com/") != NULL ||
            strstr(url, "fullstory.com/") != NULL || strstr(url, "cdn.mxpnl.com/") != NULL ||
            strstr(url, "cdn.amplitude.com/") != NULL || strstr(url, "quantserve.com/") != NULL ||
-           strstr(url, "alive.github.com/") != NULL || strstr(url, "collector.github.com/") != NULL;
+           strstr(url, "alive.github.com/") != NULL || strstr(url, "collector.github.com/") != NULL ||
+           strstr(url, "play.google.com/log") != NULL || strstr(url, "chat.google.com/") != NULL ||
+           strstr(url, "mail.google.com/chat/") != NULL || strstr(url, "hangouts.google.com/") != NULL ||
+           strstr(url, "meet.google.com/") != NULL || strstr(url, "ogs.google.com/") != NULL ||
+           strstr(url, "addons.gsuite.google.com/") != NULL || strstr(url, "waa-pa.clients6.google.com/") != NULL;
 }
 
 static bool is_github_read_repo_page(const char *url)

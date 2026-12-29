@@ -1742,7 +1742,9 @@ static bool light_skip_sheet_url(const AuDocView *dv, const char *url)
         return false;
     if (strstr(url, "fonts.googleapis.com/") != NULL || strstr(url, "fonts.gstatic.com/") != NULL ||
         strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
-        strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL)
+        strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL ||
+        strstr(url, "ogs.google.com/") != NULL || strstr(url, "chat.google.com/") != NULL ||
+        strstr(url, "hangouts.google.com/") != NULL)
         return true;
     /* GitHub ships 18 color-theme sheets, an 819 KB brand sheet, and 10+ React
      * *.module.css chunks (~1.25 MB) plus tailwind utility bloat on every page.
@@ -1799,20 +1801,30 @@ static void add_slot(AuDocView *dv, AuElement *el, uint32_t index)
             dv->link_events = true;
         }
     } else if (au_is_html_element(&el->node, AU_ATOM_style)) {
-        AuBuf t;
-        au_buf_init(&t);
-        text_content(&el->node, &t);
-        size_t n;
-        s->src->text = au_buf_take(&t, &n);
-        s->src->len = n;
-        if (!s->src->text)
-            s->src->text = dup("");
-        s->src->url = dup(dv->base);
-        if (media_matches(dv, s->src)) {
-            parse_sheet(dv, s->src);
+        /* On Gmail in Light mode, opening an HTML email injects <style> blocks
+         * inside <body>, forcing a full-document restyle of the entire 3,000+
+         * element Gmail SPA + growing CSS rule-tree RAM; HTML emails already
+         * carry inline style="..." attributes, while Gmail's own CSS lives in <head>. */
+        if (dv->light_mode && dv->finished_reported && dv->base && strstr(dv->base, "mail.google.com/") != NULL &&
+            (!head || el->node.parent != &head->node)) {
+            s->src->url = dup(dv->base);
+            s->src->failed = true;
         } else {
-            s->src->deferred = true;
-            dv->ndeferred++;
+            AuBuf t;
+            au_buf_init(&t);
+            text_content(&el->node, &t);
+            size_t n;
+            s->src->text = au_buf_take(&t, &n);
+            s->src->len = n;
+            if (!s->src->text)
+                s->src->text = dup("");
+            s->src->url = dup(dv->base);
+            if (media_matches(dv, s->src)) {
+                parse_sheet(dv, s->src);
+            } else {
+                s->src->deferred = true;
+                dv->ndeferred++;
+            }
         }
     } else {
         const char *href = attr(el, "href");
@@ -2151,6 +2163,8 @@ static bool slot_stale(AuDocView *dv, const SheetSlot *s)
     if (!same_str(media && *media ? media : NULL, s->src->media))
         return true;
     if (s->el->tag == AU_ATOM_style) {
+        if (s->src->failed)
+            return false;
         AuBuf t;
         au_buf_init(&t);
         text_content(&s->el->node, &t);
@@ -2178,13 +2192,15 @@ static void prune_slots(AuDocView *dv)
             dv->slots[k++] = *s;
             continue;
         }
-        if (dv->resolver)
+        bool had_sheet = s->src->sheet != NULL || s->src->om_sheet != NULL;
+        if (had_sheet && dv->resolver)
             au_css_resolver_detach_sheets(dv->resolver); /* until rebuild_resolver, which follows */
         au_node_unref(&s->el->node);
         free_sheet_src(dv, s->src);
         /* the sheet left its tree, which is restyled; one that moved to
          * another tree is found there again by the scan */
-        sheets_changed(dv, s->scope);
+        if (had_sheet)
+            sheets_changed(dv, s->scope);
         if (s->scope)
             au_node_unref(s->scope);
     }
