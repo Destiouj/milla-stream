@@ -75,14 +75,14 @@ static void queue_line(const char *s)
     queue_append("\n", 1);
 }
 
-static void cb_done(void *ctx, AuHttpTransfer *t, AuHttpError err)
+static void cb_done(void *ctx, AuHttpTransfer *t, AuNetError err)
 {
     (void)ctx;
     (void)t;
     g_dbg.sending = false;
     g_dbg.xfer = NULL;
     uint32_t now = au_platform_time_ms();
-    if (err == AU_HTTP_OK) {
+    if (err == AU_NET_OK) {
         g_dbg.fails = 0;
         g_dbg.next_send_ms = now + DBG_FLUSH_MS;
     } else {
