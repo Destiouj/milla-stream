@@ -524,6 +524,12 @@ static bool light_skip_fetch_url(const char *url)
            strstr(url, "addons-pa.clients6.google.com/") != NULL ||
            strstr(url, "gsuiteaddons-pa.clients6.google.com/") != NULL ||
            strstr(url, "peoplestack-pa.clients6.google.com/") != NULL ||
+           strstr(url, "peoplestackwebexperiments-pa.clients6.google.com/") != NULL ||
+           strstr(url, "ogads-pa.clients6.google.com/") != NULL ||
+           strstr(url, "appsgrowthpromo-pa.clients6.google.com/") != NULL ||
+           strstr(url, "taskassist-pa.clients6.google.com/") != NULL ||
+           strstr(url, "www.gstatic.com/og/_/js/") != NULL ||
+           strstr(url, "apis.google.com/_/scs/abc-static/_/js/k=gapi.gapi") != NULL ||
            strstr(url, "ogs.google.com/") != NULL || strstr(url, "chat.google.com/") != NULL ||
            strstr(url, "mail.google.com/chat/") != NULL || strstr(url, "hangouts.google.com/") != NULL ||
            strstr(url, "meet.google.com/") != NULL || strstr(url, "notifications.google.com/") != NULL ||

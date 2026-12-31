@@ -76,6 +76,7 @@ struct AuDocScript {
     double park_layout_at; /* when h_yield last laid the document out */
     double park_layout_cost; /* how long that took, ms */
     double last_raf_ms;      /* when au_js_run_frame last ran (Light mode pacing) */
+    double last_raf_cost_ms; /* how long the last rAF took (adaptive Light mode pacing) */
     char perf_label[72]; /* the script it ran, for the slow task list */
     char *nav_url;
     bool nav_new_tab;
@@ -1218,7 +1219,8 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "utiq.com/") != NULL ||
            strstr(url, "/gtm.js") != NULL || strstr(url, "utiqLoader.js") != NULL ||
            strstr(url, "/piano-analytics/") != NULL || strstr(url, "edi5on.com/") != NULL ||
-           strstr(url, "hubvisor.io/") != NULL;
+           strstr(url, "hubvisor.io/") != NULL || strstr(url, "www.gstatic.com/og/_/js/") != NULL ||
+           strstr(url, "apis.google.com/_/scs/abc-static/_/js/k=gapi.gapi") != NULL;
 }
 
 static bool is_github_read_repo_page(const char *url)
@@ -1766,9 +1768,17 @@ bool au_docscript_run(AuDocScript *s, uint32_t budget_ms)
     PART("tasks and timers");
     if (au_js_wants_frame(s->js)) {
         double now = au_dv_now(s->dv);
-        if (!s->dv->light_mode || s->last_raf_ms == 0 || now - s->last_raf_ms >= 250.0) {
-            s->last_raf_ms = now;
+        double min_gap = 250.0;
+        if (s->dv->light_mode && s->last_raf_cost_ms > 50.0) {
+            min_gap = s->last_raf_cost_ms * 3.0;
+            if (min_gap > 2000.0)
+                min_gap = 2000.0;
+        }
+        if (!s->dv->light_mode || s->last_raf_ms == 0 || now - s->last_raf_ms >= min_gap) {
             au_js_run_frame(s->js);
+            double done = au_dv_now(s->dv);
+            s->last_raf_ms = done;
+            s->last_raf_cost_ms = done > now ? done - now : 0.0;
             ran = true;
         }
     }

@@ -1744,7 +1744,7 @@ static bool light_skip_sheet_url(const AuDocView *dv, const char *url)
         strstr(url, "use.typekit.net/") != NULL || strstr(url, "fonts.bunny.net/") != NULL ||
         strstr(url, "animate.min.css") != NULL || strstr(url, "/animate.css") != NULL ||
         strstr(url, "ogs.google.com/") != NULL || strstr(url, "chat.google.com/") != NULL ||
-        strstr(url, "hangouts.google.com/") != NULL)
+        strstr(url, "hangouts.google.com/") != NULL || strstr(url, "www.gstatic.com/og/_/ss/") != NULL)
         return true;
     /* GitHub ships 18 color-theme sheets, an 819 KB brand sheet, and 10+ React
      * *.module.css chunks (~1.25 MB) plus tailwind utility bloat on every page.
