@@ -46,7 +46,7 @@ add_library(aura_fastmem OBJECT fastmem.c)
 target_compile_options(aura_fastmem PRIVATE -O2 -fno-builtin -fno-tree-loop-distribute-patterns)
 
 add_application(Milla main.c browserwin.c listwin.c devwin.c sysinfo_mac.c prefswin.c storage.c text.c aboutbox.c contextmenu.c internetconfig.c coro_mac.c platform_mac.c clock_mac.c
-                network.c downloads_mac.c net_ot.c entropy.c blocking_mac.c prefs_blocking.c qt_mac.c rec_mac.c updater_mac.c github_mac.c
+                network.c downloads_mac.c net_ot.c entropy.c blocking_mac.c prefs_blocking.c qt_mac.c rec_mac.c updater_mac.c github_mac.c debug_log_mac.c
                 rec/rec_player.c rec/media/mp4_demux.c rec/media/webm_demux.c rec/media/stream_buf.c
                 rec/media/vid_dec.c rec/media/vid_blit.c rec/media/aud_dec.c rec/media/aud_mac.c
                 aura.r aura_icon.r

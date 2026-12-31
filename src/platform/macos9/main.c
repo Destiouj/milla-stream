@@ -11,6 +11,7 @@
 #include "rec_mac.h"
 #include "updater_mac.h"
 #include "github_mac.h"
+#include "debug_log_mac.h"
 
 #include "core/region.h"
 
@@ -1242,6 +1243,7 @@ static void idle_all(void)
     mac_net_idle();
     mac_updater_idle();
     mac_github_idle();
+    mac_debug_log_idle();
     au_downloads_idle(&g_browser->downloads, au_platform_time_ms());
     for (WindowPtr w = FrontWindow(); w;) {
         WindowPtr next = mac_next_window(w);
@@ -1321,6 +1323,7 @@ int main(void)
     bool unclean = storage_init() && au_app_load(g_app);
     mac_net_init();
     mac_updater_startup();
+    mac_debug_log_init();
     InitCursor();
 
     /* The last tabs come back when the preference says so, or, after a
@@ -1349,7 +1352,7 @@ int main(void)
     while (!g_quitting) {
         long sleep = 20;
         if (au_browser_busy(g_browser) || au_downloads_busy(&g_browser->downloads) || mac_net_busy() ||
-            mac_updater_busy() || mac_github_busy())
+            mac_updater_busy() || mac_github_busy() || mac_debug_log_busy())
             sleep = 2;
         else if (any_field_focused())
             sleep = 10; /* caret blink */
@@ -1392,6 +1395,7 @@ int main(void)
     /* With the pages gone: clear what the privacy options say, save
      * cookies and HSTS, and free the network stack (the entropy pool
      * writes its seed file last). */
+    mac_debug_log_quit();
     mac_qt_quit();
     mac_net_quit();
     au_app_free(g_app);
