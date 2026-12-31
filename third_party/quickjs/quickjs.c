@@ -473,37 +473,7 @@ struct JSRuntime {
     void *user_opaque;
     void *libc_opaque;
     JSRuntimeFinalizerState *finalizers;
-
-    /* Direct-mapped own-property inline cache (1024 entries = 16 KB on 32-bit) */
-#define JS_PROP_CACHE_BITS 10
-#define JS_PROP_CACHE_SIZE (1u << JS_PROP_CACHE_BITS)
-    uint32_t prop_cache_gen;
-    uint32_t next_shape_id;
-    struct {
-        const uint8_t *pc;
-        uint32_t shape_id;
-        uint32_t prop_idx;
-        uint32_t gen;
-    } prop_cache[JS_PROP_CACHE_SIZE];
 };
-
-static inline void js_prop_cache_invalidate(JSRuntime *rt)
-{
-    if (unlikely(++rt->prop_cache_gen == 0)) {
-        memset(rt->prop_cache, 0, sizeof(rt->prop_cache));
-        rt->prop_cache_gen = 1;
-    }
-}
-
-static inline uint32_t js_next_shape_id(JSRuntime *rt)
-{
-    uint32_t id = ++rt->next_shape_id;
-    if (unlikely(id == 0)) {
-        js_prop_cache_invalidate(rt);
-        id = ++rt->next_shape_id;
-    }
-    return id;
-}
 
 typedef struct JSStackFrame {
     struct JSStackFrame *prev_frame; /* NULL if first stack frame */
@@ -1279,7 +1249,6 @@ struct JSShape {
     int deleted_prop_count;
     JSShape *shape_hash_next; /* in JSRuntime.shape_hash[h] list */
     JSObject *proto;
-    uint32_t id; /* unique shape ID for inline cache */
     uint32_t hash_table[]; /* prop_hash_mask + 1 elements, then prop[prop_size] */
 };
 
@@ -2673,7 +2642,6 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     js_arena_init(rt);
     rt->malloc_gc_threshold = 256 * 1024;
     rt->lazy_min_len = JS_LAZY_MIN_LEN;
-    rt->prop_cache_gen = 1;
 
     init_list_head(&rt->context_list);
     init_list_head(&rt->source_text_list);
@@ -6088,7 +6056,6 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
     sh->prop_count = 0;
     sh->deleted_prop_count = 0;
     sh->is_hashed = false;
-    sh->id = js_next_shape_id(rt);
     return sh;
 }
 
@@ -6176,7 +6143,6 @@ static JSShape *js_clone_shape(JSContext *ctx, JSShape *sh1)
     JS_REF_COUNT(sh) = 1;
     add_gc_object(ctx->rt, &sh->header, JS_GC_OBJ_TYPE_SHAPE);
     sh->is_hashed = false;
-    sh->id = js_next_shape_id(ctx->rt);
     if (sh->proto) {
         js_dup(JS_MKPTR(JS_TAG_OBJECT, sh->proto));
     }
@@ -6337,7 +6303,6 @@ static int compact_properties(JSContext *ctx, JSObject *p)
     sh = get_shape_from_alloc(sh_alloc, new_hash_size);
     list_del(&old_sh->header.link);
     memcpy(sh, old_sh, sizeof(JSShape));
-    sh->id = js_next_shape_id(ctx->rt);
     list_add_tail(&sh->header.link, &ctx->rt->gc_obj_list);
     /* the GC/refcount fields live in the block header, not the struct, so the
        memcpy above did not carry them: transfer them explicitly */
@@ -11618,10 +11583,7 @@ static int js_shape_prepare_update(JSContext *ctx, JSObject *p,
         } else {
             js_shape_hash_unlink(ctx->rt, sh);
             sh->is_hashed = false;
-            sh->id = js_next_shape_id(ctx->rt);
         }
-    } else {
-        sh->id = js_next_shape_id(ctx->rt);
     }
     return 0;
 }
@@ -20007,41 +19969,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 obj = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
-                    JSObject *recv = JS_VALUE_GET_OBJ(obj);
-                    uint32_t ic_idx = (uint32_t)(((uintptr_t)pc >> 2) & (JS_PROP_CACHE_SIZE - 1));
-                    if (likely(rt->prop_cache[ic_idx].pc == pc &&
-                               rt->prop_cache[ic_idx].shape_id == recv->shape->id &&
-                               rt->prop_cache[ic_idx].gen == rt->prop_cache_gen)) {
-                        val = js_dup(recv->prop[rt->prop_cache[ic_idx].prop_idx].u.value);
-                    } else {
-                        p = recv;
-                        for(;;) {
-                            prs = find_own_property(&pr, p, atom);
-                            if (prs) {
-                                /* found */
-                                if (unlikely(prs->flags & JS_PROP_TMASK))
-                                    goto get_field_slow_path;
-                                if (p == recv) {
-                                    rt->prop_cache[ic_idx].pc = pc;
-                                    rt->prop_cache[ic_idx].shape_id = recv->shape->id;
-                                    rt->prop_cache[ic_idx].prop_idx = (uint32_t)(pr - p->prop);
-                                    rt->prop_cache[ic_idx].gen = rt->prop_cache_gen;
-                                }
-                                val = js_dup(pr->u.value);
-                                break;
-                            }
-                            if (unlikely(p->is_exotic)) {
-                                /* XXX: should avoid the slow path for arrays
-                                   and typed arrays by ensuring that 'prop' is
-                                   not numeric */
-                                obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                    p = JS_VALUE_GET_OBJ(obj);
+                    for(;;) {
+                        prs = find_own_property(&pr, p, atom);
+                        if (prs) {
+                            /* found */
+                            if (unlikely(prs->flags & JS_PROP_TMASK))
                                 goto get_field_slow_path;
-                            }
-                            p = p->shape->proto;
-                            if (!p) {
-                                val = JS_UNDEFINED;
-                                break;
-                            }
+                            val = js_dup(pr->u.value);
+                            break;
+                        }
+                        if (unlikely(p->is_exotic)) {
+                            /* XXX: should avoid the slow path for arrays
+                               and typed arrays by ensuring that 'prop' is
+                               not numeric */
+                            obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                            goto get_field_slow_path;
+                        }
+                        p = p->shape->proto;
+                        if (!p) {
+                            val = JS_UNDEFINED;
+                            break;
                         }
                     }
                 } else {
@@ -20069,41 +20017,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 obj = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
-                    JSObject *recv = JS_VALUE_GET_OBJ(obj);
-                    uint32_t ic_idx = (uint32_t)(((uintptr_t)pc >> 2) & (JS_PROP_CACHE_SIZE - 1));
-                    if (likely(rt->prop_cache[ic_idx].pc == pc &&
-                               rt->prop_cache[ic_idx].shape_id == recv->shape->id &&
-                               rt->prop_cache[ic_idx].gen == rt->prop_cache_gen)) {
-                        val = js_dup(recv->prop[rt->prop_cache[ic_idx].prop_idx].u.value);
-                    } else {
-                        p = recv;
-                        for(;;) {
-                            prs = find_own_property(&pr, p, atom);
-                            if (prs) {
-                                /* found */
-                                if (unlikely(prs->flags & JS_PROP_TMASK))
-                                    goto get_field2_slow_path;
-                                if (p == recv) {
-                                    rt->prop_cache[ic_idx].pc = pc;
-                                    rt->prop_cache[ic_idx].shape_id = recv->shape->id;
-                                    rt->prop_cache[ic_idx].prop_idx = (uint32_t)(pr - p->prop);
-                                    rt->prop_cache[ic_idx].gen = rt->prop_cache_gen;
-                                }
-                                val = js_dup(pr->u.value);
-                                break;
-                            }
-                            if (unlikely(p->is_exotic)) {
-                                /* XXX: should avoid the slow path for arrays
-                                   and typed arrays by ensuring that 'prop' is
-                                   not numeric */
-                                obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                    p = JS_VALUE_GET_OBJ(obj);
+                    for(;;) {
+                        prs = find_own_property(&pr, p, atom);
+                        if (prs) {
+                            /* found */
+                            if (unlikely(prs->flags & JS_PROP_TMASK))
                                 goto get_field2_slow_path;
-                            }
-                            p = p->shape->proto;
-                            if (!p) {
-                                val = JS_UNDEFINED;
-                                break;
-                            }
+                            val = js_dup(pr->u.value);
+                            break;
+                        }
+                        if (unlikely(p->is_exotic)) {
+                            /* XXX: should avoid the slow path for arrays
+                               and typed arrays by ensuring that 'prop' is
+                               not numeric */
+                            obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                            goto get_field2_slow_path;
+                        }
+                        p = p->shape->proto;
+                        if (!p) {
+                            val = JS_UNDEFINED;
+                            break;
                         }
                     }
                 } else {
@@ -20132,26 +20066,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 obj = sp[-2];
                 if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
                     p = JS_VALUE_GET_OBJ(obj);
-                    uint32_t ic_idx = (uint32_t)(((uintptr_t)pc >> 2) & (JS_PROP_CACHE_SIZE - 1));
-                    if (likely(rt->prop_cache[ic_idx].pc == pc &&
-                               rt->prop_cache[ic_idx].shape_id == p->shape->id &&
-                               rt->prop_cache[ic_idx].gen == rt->prop_cache_gen)) {
-                        set_value(ctx, &p->prop[rt->prop_cache[ic_idx].prop_idx].u.value, sp[-1]);
+                    prs = find_own_property(&pr, p, atom);
+                    if (!prs)
+                        goto put_field_slow_path;
+                    if (likely((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
+                                              JS_PROP_LENGTH)) == JS_PROP_WRITABLE)) {
+                        /* fast path */
+                        set_value(ctx, &pr->u.value, sp[-1]);
                     } else {
-                        prs = find_own_property(&pr, p, atom);
-                        if (!prs)
-                            goto put_field_slow_path;
-                        if (likely((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
-                                                  JS_PROP_LENGTH)) == JS_PROP_WRITABLE)) {
-                            /* fast path */
-                            rt->prop_cache[ic_idx].pc = pc;
-                            rt->prop_cache[ic_idx].shape_id = p->shape->id;
-                            rt->prop_cache[ic_idx].prop_idx = (uint32_t)(pr - p->prop);
-                            rt->prop_cache[ic_idx].gen = rt->prop_cache_gen;
-                            set_value(ctx, &pr->u.value, sp[-1]);
-                        } else {
-                            goto put_field_slow_path;
-                        }
+                        goto put_field_slow_path;
                     }
                     JS_FreeValue(ctx, obj);
                     sp -= 2;
@@ -38649,7 +38572,6 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
 {
     int i;
 
-    js_prop_cache_invalidate(rt);
     if (b->byte_code_buf)
         free_bytecode_atoms(rt, b->byte_code_buf, b->byte_code_len, true);
 
