@@ -289,8 +289,6 @@ bool au_js_run_tasks(AuJs *js, uint32_t budget_ms)
      * load). */
     if (ran) {
         js->last_ran = js_now(js);
-        if (js->doc && js->doc->light_mode)
-            js_code_expire(js);
     } else if (!js->closing) {
         bool light = js->doc && js->doc->light_mode;
         size_t step;

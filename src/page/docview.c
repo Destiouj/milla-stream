@@ -2398,13 +2398,8 @@ static void pack_when_quiet(AuDocView *dv)
         return;
     }
     dv->pack_passes++;
-    uint32_t quiet_ms = dv->light_mode ? 500u : SHEET_QUIET_MS;
-    uint32_t quiet_passes = dv->light_mode ? 8u : SHEET_QUIET_PASSES;
-    if (dv->cb.now_ms ? t - dv->pack_since >= quiet_ms : dv->pack_passes >= quiet_passes) {
-        int n = dv->light_mode ? 4 : 1;
-        for (int i = 0; i < n && au_docview_pack_sheets(dv); i++)
-            ;
-    }
+    if (dv->cb.now_ms ? t - dv->pack_since >= SHEET_QUIET_MS : dv->pack_passes >= SHEET_QUIET_PASSES)
+        au_docview_pack_sheets(dv);
 }
 
 /* Container queries and container units read the sizes of the last
@@ -2496,9 +2491,7 @@ DV_ENTRY(bool, update, (AuDocView * dv), (dv))
         au_perf_add(&dv->perf, AU_PERF_LAYOUT, t2 - t1, NULL, t2);
     if (changed)
         dv->layout_ran = true;
-    if (!style_work && !changed && !dv->sheets_packed &&
-        (dv->light_mode ? (!dv->parsing && !au_docview_sheets_pending(dv, NULL))
-                        : (dv->finished_reported && !au_docview_loading(dv))))
+    if (!style_work && !changed && dv->finished_reported && !dv->sheets_packed && !au_docview_loading(dv))
         pack_when_quiet(dv);
     if (dv->nframes)
         au_frames_layout(dv);

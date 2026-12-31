@@ -1387,12 +1387,13 @@ void js_code_expire(AuJs *js)
     }
     /* Source text not read for one pass is packed on the next, so a
      * script's text is deflated 5 to 10 seconds after it last ran
-     * through toString (or was compiled), or 1 to 2 seconds in Light mode. */
+     * through toString (or was compiled). Packing earlier causes lazy
+     * function stubs to zlib-inflate huge bundles repeatedly on G3/G4. */
     if (now < 0)
         now = js_now(r);
     if (now >= r->next_pack) {
-        r->next_pack = now + (light ? 1000 : JS_PACK_MS);
-        JS_PackSourceTexts(r->rt, light ? 1024 : 4096);
+        r->next_pack = now + JS_PACK_MS;
+        JS_PackSourceTexts(r->rt, 4096);
     }
 }
 
