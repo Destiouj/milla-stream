@@ -57,7 +57,7 @@ static const char plain_html[] =
     " footer header hgroup i kbd main mark nav nobr noembed noframes noscript plaintext rb rp rt rtc ruby s samp"
     " search section small strike strong sub summary sup tt u var wbr ";
 
-static int html_iface(AuAtom tag)
+static int html_iface_slow(AuAtom tag)
 {
     const char *s = au_atom_str(tag);
     size_t n = au_atom_len(tag);
@@ -76,6 +76,22 @@ static int html_iface(AuAtom tag)
             return JSI_HTMLElement;
     }
     return JSI_HTMLUnknownElement;
+}
+
+static int static_tag_iface[AU_ATOM_STATIC_COUNT];
+static bool static_tag_ready;
+
+static int html_iface(AuAtom tag)
+{
+    if (tag < AU_ATOM_STATIC_COUNT) {
+        if (!static_tag_ready) {
+            for (uint32_t a = 0; a < AU_ATOM_STATIC_COUNT; a++)
+                static_tag_iface[a] = html_iface_slow((AuAtom)a);
+            static_tag_ready = true;
+        }
+        return static_tag_iface[tag];
+    }
+    return html_iface_slow(tag);
 }
 
 int js_iface_of(const AuNode *n)

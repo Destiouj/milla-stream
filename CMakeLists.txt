@@ -113,6 +113,14 @@ target_include_directories(aura_engine PRIVATE ${CMAKE_BINARY_DIR}/gen)
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/browser/page_doc.c PROPERTIES
     OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/icon/milla/home.png
     COMPILE_OPTIONS "--embed-dir=${CMAKE_SOURCE_DIR}/assets/icon/milla")
+if(AURA_MACOS9)
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/src/css/cascade.c
+        ${CMAKE_SOURCE_DIR}/src/js/natives.c
+        ${CMAKE_SOURCE_DIR}/src/js/natives2.c
+        ${CMAKE_SOURCE_DIR}/src/js/wrap.c
+        PROPERTIES COMPILE_OPTIONS "-O3")
+endif()
 include(third_party/quickjs.cmake)
 include(third_party/mbedtls.cmake)
 

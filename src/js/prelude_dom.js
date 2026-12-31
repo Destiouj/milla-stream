@@ -7,7 +7,19 @@ for (const k of Object.getOwnPropertyNames(G)) {
 
 /* ---------------- DOM: collections ---------------- */
 
-const isIndex = (p) => typeof p === 'string' && p.length > 0 && p.length < 11 && /^(0|[1-9][0-9]*)$/.test(p);
+function isIndex(p) {
+    if (typeof p !== 'string') return false;
+    const n = p.length;
+    if (n === 0 || n > 10) return false;
+    const c0 = p.charCodeAt(0);
+    if (c0 < 48 || c0 > 57) return false;
+    if (c0 === 48) return n === 1;
+    for (let i = 1; i < n; i++) {
+        const c = p.charCodeAt(i);
+        if (c < 48 || c > 57) return false;
+    }
+    return true;
+}
 
 /* A list's internal state lives in S.list: {root, kind, arg, v, items}. */
 function listItems(t) {
@@ -442,10 +454,17 @@ defProps(DP, {
 /* ---------------- DOMTokenList ---------------- */
 
 const splitTokens = (s) => { const t = str(s).split(/[ \t\n\f\r]+/).filter(Boolean); return [...new Set(t)]; };
+function isAsciiWs(c) {
+    return c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+}
 const checkToken = (t) => {
     t = str(t);
-    if (!t) throw domErr('The token must not be empty', 'SyntaxError');
-    if (/[ \t\n\f\r]/.test(t)) throw domErr('The token must not contain whitespace', 'InvalidCharacterError');
+    const n = t.length;
+    if (!n) throw domErr('The token must not be empty', 'SyntaxError');
+    for (let i = 0; i < n; i++) {
+        if (isAsciiWs(t.charCodeAt(i)))
+            throw domErr('The token must not contain whitespace', 'InvalidCharacterError');
+    }
     return t;
 };
 class DOMTokenList {
@@ -457,7 +476,25 @@ class DOMTokenList {
     set value(v) { this._el.setAttribute(this._attr, str(v)); }
     toString() { return this.value; }
     item(i) { const v = this._get()[i >>> 0]; return v === undefined ? null : v; }
-    contains(t) { return this._get().includes(str(t)); }
+    contains(t) {
+        t = str(t);
+        const n = t.length;
+        if (!n) return false;
+        for (let i = 0; i < n; i++) {
+            if (isAsciiWs(t.charCodeAt(i))) return false;
+        }
+        const v = this._el.getAttribute(this._attr);
+        if (!v) return false;
+        const vl = v.length;
+        let pos = 0;
+        while ((pos = v.indexOf(t, pos)) !== -1) {
+            if ((pos === 0 || isAsciiWs(v.charCodeAt(pos - 1))) &&
+                (pos + n === vl || isAsciiWs(v.charCodeAt(pos + n))))
+                return true;
+            pos += 1;
+        }
+        return false;
+    }
     add(...tokens) {
         tokens = tokens.map(checkToken);
         const l = this._get();
