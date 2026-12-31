@@ -1211,7 +1211,11 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "play.google.com/log") != NULL || strstr(url, "chat.google.com/") != NULL ||
            strstr(url, "mail.google.com/chat/") != NULL || strstr(url, "hangouts.google.com/") != NULL ||
            strstr(url, "meet.google.com/") != NULL || strstr(url, "ogs.google.com/") != NULL ||
-           strstr(url, "addons.gsuite.google.com/") != NULL || strstr(url, "waa-pa.clients6.google.com/") != NULL;
+           strstr(url, "addons.gsuite.google.com/") != NULL || strstr(url, "waa-pa.clients6.google.com/") != NULL ||
+           strstr(url, "googletagservices.com/") != NULL || strstr(url, "doubleclick.net/") != NULL ||
+           strstr(url, "googlesyndication.com/") != NULL || strstr(url, "static.cloudflareinsights.com/") != NULL ||
+           strstr(url, "sdk.privacy-center.org/") != NULL || strstr(url, "cdn.cookielaw.org/") != NULL ||
+           strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "utiq.com/") != NULL;
 }
 
 static bool is_github_read_repo_page(const char *url)

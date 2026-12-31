@@ -2477,7 +2477,7 @@ DV_ENTRY(bool, update, (AuDocView * dv), (dv))
         dv->slim_scrolls = NULL;
         dv->nslim_scrolls = 0;
     }
-    if (dv->light_mode) {
+    if (dv->light_mode && laid_out) {
         int lazy = au_layout_kick_lazy_images(dv->layout, (float)dv->scroll_x, (float)dv->scroll_y, (float)dv->vw,
                                               (float)dv->vh);
         if (lazy > 0) {

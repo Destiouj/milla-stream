@@ -531,7 +531,11 @@ static bool light_skip_fetch_url(const char *url)
            strstr(url, "calendar.google.com/calendar/u/") != NULL || strstr(url, "keep.google.com/") != NULL ||
            strstr(url, "tasks.google.com/") != NULL || strstr(url, "alive.github.com/") != NULL ||
            strstr(url, "collector.github.com/") != NULL || strstr(url, "googletagmanager.com/") != NULL ||
-           strstr(url, "google-analytics.com/") != NULL || strstr(url, "browser-intake-datadoghq") != NULL;
+           strstr(url, "google-analytics.com/") != NULL || strstr(url, "browser-intake-datadoghq") != NULL ||
+           strstr(url, "googletagservices.com/") != NULL || strstr(url, "doubleclick.net/") != NULL ||
+           strstr(url, "googlesyndication.com/") != NULL || strstr(url, "static.cloudflareinsights.com/") != NULL ||
+           strstr(url, "sdk.privacy-center.org/") != NULL || strstr(url, "cdn.cookielaw.org/") != NULL ||
+           strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "utiq.com/") != NULL;
 }
 
 /* fetchStart(method, url, headers[[n, v]...], body, credentials, mode,
