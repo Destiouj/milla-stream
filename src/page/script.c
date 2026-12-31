@@ -1215,7 +1215,10 @@ static bool light_skip_tracker_url(const char *url)
            strstr(url, "googletagservices.com/") != NULL || strstr(url, "doubleclick.net/") != NULL ||
            strstr(url, "googlesyndication.com/") != NULL || strstr(url, "static.cloudflareinsights.com/") != NULL ||
            strstr(url, "sdk.privacy-center.org/") != NULL || strstr(url, "cdn.cookielaw.org/") != NULL ||
-           strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "utiq.com/") != NULL;
+           strstr(url, "consent.cookiebot.com/") != NULL || strstr(url, "utiq.com/") != NULL ||
+           strstr(url, "/gtm.js") != NULL || strstr(url, "utiqLoader.js") != NULL ||
+           strstr(url, "/piano-analytics/") != NULL || strstr(url, "edi5on.com/") != NULL ||
+           strstr(url, "hubvisor.io/") != NULL;
 }
 
 static bool is_github_read_repo_page(const char *url)
